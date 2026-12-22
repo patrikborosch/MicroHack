@@ -124,6 +124,47 @@ function Copy-LabStudentFiles {
     }
 }
 
+function Set-LabServerManagerLogonPreference {
+    $path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Server\ServerManager'
+    if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
+    New-ItemProperty -Path $path -Name 'DoNotOpenAtLogon' -PropertyType DWord -Value 1 -Force | Out-Null
+    if ((Get-ItemPropertyValue -LiteralPath $path -Name 'DoNotOpenAtLogon') -ne 1) {
+        throw 'Server Manager automatic-logon preference was not applied.'
+    }
+}
+
+function Assert-LabAppSignature {
+    param([string]$Path)
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
+        $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'GitHub, Inc.') {
+        throw "GitHub Copilot App signature/publisher verification failed: $Path"
+    }
+}
+
+function Get-LabCopilotAppVersion {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'GitHub Copilot App executable is missing.' }
+    Assert-LabAppSignature $Path
+    $version = [regex]::Match((Get-Item -LiteralPath $Path).VersionInfo.FileVersion, '^\d+\.\d+\.\d+(?=\.|$)').Value
+    if (-not $version) { throw 'GitHub Copilot App executable has an invalid file version.' }
+    return [version]$version
+}
+
+function Install-LabCopilotApp {
+    param($Tool, [string]$Installer)
+    if ($Tool.format -ne 'msi') { throw 'Unsupported GitHub Copilot App installer.' }
+    $executable = Get-LabToolPath $Tool
+    if ((Test-Path -LiteralPath $executable -PathType Leaf) -and
+        (Get-LabCopilotAppVersion $executable) -ge [version]$Tool.version) { return }
+    Assert-LabAppSignature $Installer
+    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"$Installer`"", '/qn', '/norestart', 'ALLUSERS=1') -Wait -PassThru
+    if ($process.ExitCode -notin 0, 3010) { throw "GitHub Copilot App MSI installation failed (exit $($process.ExitCode))." }
+    if ((Get-LabCopilotAppVersion $executable) -ne [version]$Tool.version) {
+        throw 'GitHub Copilot App failed its initial pinned version check.'
+    }
+}
+
 function Invoke-LabBootstrap {
     param([string]$EncodedConfiguration)
     $config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($EncodedConfiguration)) | ConvertFrom-Json
@@ -171,6 +212,9 @@ A configuration-complete message does not prove authentication or permissions.
 CLI/REST tools complement MCP for authoring operations it does not support.
 Do not update packages, extensions or plugins during this lab.
 The frozen package/version record is C:\MicroHack\host\packages\packages.lock.json.
+GitHub Copilot App may update itself normally; other tooling stays frozen.
+Its desktop icon prepares your profile, then opens the App. Add this student
+folder through the App's Open local folder action; the shortcut does not import it.
 
 Follow the published lessons and the organizer's retention instructions.
 Only the organizer removes shared resources after every participant is finished.
@@ -196,6 +240,10 @@ deleting participant VMs or pausing F16 does not remove these shared resources.
     foreach ($tool in $packages.tools) {
         $download = "$staging\$($tool.name).$($tool.format)"
         Get-VerifiedAsset $tool $download
+        if ($tool.name -eq 'copilot-app') {
+            Install-LabCopilotApp $tool $download
+            continue
+        }
         if ($tool.format -eq 'zip') {
             $destination = "$staging\tool-$($tool.name)"
             Expand-VerifiedZip $download $destination
@@ -243,19 +291,21 @@ deleting participant VMs or pausing F16 does not remove these shared resources.
     [Environment]::SetEnvironmentVariable('COPILOT_AUTO_UPDATE', 'false', 'Machine')
     $env:COPILOT_AUTO_UPDATE = 'false'
     $launcher = @'
-param([ValidateSet('CLI','VSCode')][string]$HostMode = 'CLI')
+param([ValidateSet('CLI','VSCode','App')][string]$HostMode = 'CLI')
 $ErrorActionPreference = 'Stop'
 & C:\MicroHack\initialize-user.ps1
 Set-Location -LiteralPath C:\MicroHack\student
 if ($HostMode -eq 'CLI') { & C:\MicroHack\tools\copilot\copilot.exe --no-auto-update }
-else { & C:\MicroHack\tools\vscode\bin\code.cmd C:\MicroHack\student }
+elseif ($HostMode -eq 'VSCode') { & C:\MicroHack\tools\vscode\bin\code.cmd C:\MicroHack\student }
+else { Start-Process -FilePath 'C:\Program Files\GitHub Copilot\github.exe' -WorkingDirectory C:\MicroHack\student -ErrorAction Stop }
 '@
     Set-Content -LiteralPath "$root\Start-MicroHack.ps1" -Value $launcher -Encoding UTF8
     $files = @(
         Get-ChildItem -LiteralPath $snapshot -Recurse -File -Force
         Get-Item -LiteralPath "$root\initialize-user.ps1", "$root\Start-MicroHack.ps1", "$root\host\packages\packages.lock.json", "$reportRoot\package-lock.json"
         Get-ChildItem -LiteralPath "$root\host\extensions" -File
-        foreach ($tool in $packages.tools) { Get-Item -LiteralPath (Get-LabToolPath $tool) }
+        # The user allows App updates; only the other tool executables are frozen.
+        foreach ($tool in $packages.tools | Where-Object name -NE 'copilot-app') { Get-Item -LiteralPath (Get-LabToolPath $tool) }
     ) | ForEach-Object { @{ path = $_.FullName; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } }
     @{
         marketplace = $snapshot; bundles = $bundles; files = @($files)
@@ -264,14 +314,17 @@ else { & C:\MicroHack\tools\vscode\bin\code.cmd C:\MicroHack\student }
         })
     } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath "$root\host\host-manifest.json" -Encoding UTF8
     foreach ($path in @($snapshot, "$root\host", "$root\tools")) { Set-LabSharedContentAcl $path }
-    foreach ($mode in 'CLI', 'VSCode') {
+    foreach ($mode in 'CLI', 'VSCode', 'App') {
         $shell = New-Object -ComObject WScript.Shell
-        $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "Start MicroHack $mode.lnk"))
+        $name = if ($mode -eq 'App') { 'GitHub Copilot.lnk' } else { "Start MicroHack $mode.lnk" }
+        $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $name))
         $shortcut.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
         $shortcut.Arguments = "-NoProfile -NoExit -ExecutionPolicy Bypass -File C:\MicroHack\Start-MicroHack.ps1 -HostMode $mode"
         $shortcut.WorkingDirectory = "$root\student"
+        if ($mode -eq 'App') { $shortcut.IconLocation = 'C:\Program Files\GitHub Copilot\github.exe,0' }
         $shortcut.Save()
     }
+    Set-LabServerManagerLogonPreference
     New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\MicroHackAgenticPBI' -Force | Out-Null
     Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\MicroHackAgenticPBI' -Name 'StubPath' `
         -Value 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\MicroHack\initialize-user.ps1'
@@ -324,8 +377,9 @@ Use CLI/REST tools alongside MCP for unsupported authoring operations.
 Create only Lakehouse, Notebook, SemanticModel and Report items in the assigned
 workspace/capacity. Manual Fabric experimentation within that scope is allowed.
 Do not check for or install newer tools, plugins, skills or extensions.
-The VM's provisioning snapshot is fixed until destruction. Report missing or
-changed components to the coach; do not overwrite student work or credentials.
+GitHub Copilot App may update itself; other provisioned tooling is fixed until
+VM destruction. Report missing or changed components to the coach; do not
+overwrite student work or credentials.
 '@ | Set-Content -LiteralPath "$StudentRoot\.github\copilot-instructions.md" -Encoding UTF8
     Set-Content -LiteralPath "$SourceRoot\.microhack-source.sha256" -Value $ArchiveHash -Encoding ASCII
     if (Test-Path -LiteralPath $SnapshotRoot) {

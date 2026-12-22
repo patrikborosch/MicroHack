@@ -151,6 +151,17 @@ there is no silent fallback to an old package set. Permit the official GitHub AP
 Node, Python, VS Code, Marketplace/CDN and public Microsoft npm feed endpoints.
 Pilot parallel provisioning against anonymous API/download limits.
 
+GitHub Copilot App is the user-approved exception to the frozen executable
+policy: its initial Windows x64 machine MSI is pinned to official `1.8.0` and
+publisher SHA256 in `resolve-packages.ps1`, and recorded in the same package lock.
+Bootstrap checks its GitHub Authenticode signature, installs silently for all
+users without requesting an App launch, and verifies the installed executable's
+signature and version resource. A retry reuses an existing signed matching or
+newer App rather than reinstalling or downgrading it. Normal App updates remain
+enabled by vendor defaults; only its executable is excluded from the frozen
+profile hash inventory. Other tool, plugin and extension update controls remain
+unchanged. WebView2 servicing and OS update policies are not changed.
+
 Tools are fetched from official release hosts and checked before use: PowerShell,
 MinGit, Node, VS Code and Copilot are ZIPs; Python uses its all-user installer and
 Azure CLI its all-user MSI. Redirects to release CDNs are allowed, bounded, and
@@ -213,6 +224,33 @@ snapshots. CLI automatic updates are disabled at machine/session level, plugin
 updates in the user settings, and VS Code application/extension updates in each
 user profile. Do not update manually. This does not disable OS security updates
 or freeze Microsoft-hosted Fabric/MCP/GitHub services.
+
+New guest bootstrap also sets the documented machine-wide Server Manager
+`DoNotOpenAtLogon` DWORD to `1` under
+`HKLM\SOFTWARE\Policies\Microsoft\Windows\Server\ServerManager`, then reads it back
+before marking bootstrap complete. This suppresses automatic display at sign-in;
+Server Manager remains available manually. No service, scheduled task or
+management feature is disabled. See Microsoft's
+[Server Manager logon preference](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-servermanager#donotlaunchservermanager).
+
+Bootstrap creates three common desktop entry points: **Start MicroHack CLI**,
+**Start MicroHack VSCode**, and **GitHub Copilot** with the App's own icon. The
+App entry replaces the machine MSI's same-named desktop link with the existing
+profile-aware lab launcher; the two existing CLI/VS Code entry points retain
+their arguments and exercise-folder behavior. All three prepare the participant's
+own profile first. The App starts with `C:\MicroHack\student` as its working
+directory, but this does not register/import a folder into the GUI: use
+**Open local folder** in the App for that initial step. Sign in individually;
+configuration completion does not prove App authentication or Fabric access.
+
+The user's latest decision, **"Install the app. I don't have an issue if it
+updates."**, supersedes the earlier request to disable App updates. No App
+updater toggle, private App state or WebView2 update policy is written. Read-only
+inspection of the [official App MSI](https://github.com/github/app/releases/tag/v1.8.0)
+confirmed its machine install location and conditional evergreen WebView2
+bootstrapper. Source and offline tests do not establish Windows Server 2022
+runtime compatibility: fresh-VM installation, sign-in, restart/version behavior,
+desktop launch and authoring remain acceptance checks. No live VM was modified.
 
 Configuration completion is recorded separately from authentication. Before
 Challenge 1, **each supported host must successfully authenticate Core MCP with

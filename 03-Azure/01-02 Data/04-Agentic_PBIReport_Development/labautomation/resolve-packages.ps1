@@ -36,6 +36,12 @@ function Get-LabLatestPackages {
         Get-LabGitHubPackage 'git-for-windows/git' 'git' '^MinGit-[\d.]+-64-bit\.zip$' 'zip' 'cmd\git.exe'
         Get-LabGitHubPackage 'github/copilot-cli' 'copilot' '^copilot-win32-x64\.zip$' 'zip' 'copilot.exe'
         Get-LabGitHubPackage 'Azure/azure-cli' 'azure-cli' '^azure-cli-[\d.]+-x64\.msi$' 'msi' 'C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd'
+        @{
+            name = 'copilot-app'; version = '1.8.0'; format = 'msi'
+            executable = 'C:\Program Files\GitHub Copilot\github.exe'
+            uri = 'https://github.com/github/app/releases/download/v1.8.0/GitHub-Copilot-windows-x64.msi'
+            sha256 = 'c2385f3827e6a5a6f5ea9a4d217e92f9dacbd8d692c777a402c96c90ff0ae0c7'
+        }
     )
     $nodeIndex = Get-LabReleaseMetadata 'https://nodejs.org/dist/index.json'
     $nodes = @($nodeIndex |

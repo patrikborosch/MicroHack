@@ -108,7 +108,7 @@ global.fetch = async function(url) {
     }
     if ($Live) {
         $latest = Get-LabLatestPackages
-        Assert-True ($latest.tools.Count -eq 7) 'All seven tools resolve from current official metadata'
+        Assert-True ($latest.tools.Count -eq 8) 'Seven existing tools plus the pinned App installer resolve'
         Assert-True (@($latest.tools | Where-Object version -NotMatch '^\d+\.\d+\.\d+$').Count -eq 0) 'No prerelease tool versions selected'
         $archive = Join-Path $scratch 'fabric.zip'
         Save-LabPackageAsset $latest.skills $archive
@@ -343,6 +343,206 @@ global.fetch = async function(url) {
     Write-LabUserJson "$root\host\host-manifest.json" $manifest
     Assert-Throws { Invoke-LabUserInitialization $root "$scratch\alice" "$scratch\alice\Code\User" } 'Frozen lab content is missing or changed'
     Assert-True ($script:resolutions -eq 1 -and $env:COPILOT_AUTO_UPDATE -eq 'false') 'Profile setup never resolves latest or enables updates'
+    & {
+        $tool = [pscustomobject]@{name='copilot-app';format='msi';version='1.8.0';executable="$scratch\App\github.exe"}
+        $script:appExecutable = $tool.executable
+        $script:appInstaller = "$scratch\App installer.msi"
+        $script:appInstalled = $false
+        $script:appVersion = '1.8.0.0'
+        $script:appInstalledVersion = '1.8.0.0'
+        $script:appPublisher = 'GitHub, Inc.'
+        $script:appInstallerPublisher = 'GitHub, Inc.'
+        $script:appSignatureStatus = 'Valid'
+        $script:appInstallerSignatureStatus = 'Valid'
+        $script:appInstallerExit = 0
+        $script:appInstallCalls = 0
+        function Test-Path([string]$LiteralPath, [string]$PathType) {
+            if ($LiteralPath -ne $script:appExecutable -or $PathType -ne 'Leaf') { throw 'Unexpected App file lookup.' }
+            return $script:appInstalled
+        }
+        function Get-Item([string]$LiteralPath) {
+            if ($LiteralPath -ne $script:appExecutable) { throw 'Unexpected App version lookup.' }
+            return [pscustomobject]@{VersionInfo=[pscustomobject]@{FileVersion=$script:appVersion}}
+        }
+        function Get-AuthenticodeSignature([string]$LiteralPath) {
+            if ($LiteralPath -eq $script:appExecutable) {
+                $publisher = $script:appPublisher
+                $status = $script:appSignatureStatus
+            } elseif ($LiteralPath -eq $script:appInstaller) {
+                $publisher = $script:appInstallerPublisher
+                $status = $script:appInstallerSignatureStatus
+            } else { throw 'Unexpected App signature lookup.' }
+            $certificate = [pscustomobject]@{Publisher=$publisher}
+            $certificate | Add-Member -MemberType ScriptMethod -Name GetNameInfo -Value { param($Type, $Issuer) $this.Publisher }
+            return [pscustomobject]@{Status=$status;SignerCertificate=$certificate}
+        }
+        function Start-Process([string]$FilePath, [string[]]$ArgumentList, [switch]$Wait, [switch]$PassThru) {
+            $expected = '/i|"' + $script:appInstaller + '"|/qn|/norestart|ALLUSERS=1'
+            if ($FilePath -ne 'msiexec.exe' -or ($ArgumentList -join '|') -cne $expected -or -not $Wait -or -not $PassThru) {
+                throw 'App must use the silent machine MSI without requesting GUI launch.'
+            }
+            $script:appInstallCalls++
+            if ($script:appInstallerExit -in 0, 3010) {
+                $script:appInstalled = $true
+                $script:appVersion = $script:appInstalledVersion
+            }
+            return [pscustomobject]@{ExitCode=$script:appInstallerExit}
+        }
+        Install-LabCopilotApp $tool $script:appInstaller
+        Assert-True ($script:appInstalled -and $script:appInstallCalls -eq 1) 'Fresh App uses the verified silent machine MSI and checks installed version without launching the GUI'
+        Install-LabCopilotApp $tool $script:appInstaller
+        $script:appVersion = '1.9.0.0'
+        Install-LabCopilotApp $tool $script:appInstaller
+        Assert-True ($script:appInstallCalls -eq 1) 'Retries neither reinstall the pinned App nor downgrade a valid normally updated App'
+        $script:appVersion = '1.7.0.0'
+        Install-LabCopilotApp $tool $script:appInstaller
+        Assert-True ($script:appInstallCalls -eq 2 -and $script:appVersion -eq '1.8.0.0') 'An older signed App upgrades to the selected initial version'
+        $script:appPublisher = 'Other Publisher'
+        Assert-Throws { Install-LabCopilotApp $tool $script:appInstaller } 'signature/publisher verification failed'
+        Assert-True ($script:appInstallCalls -eq 2) 'An unexpected existing App is not silently replaced'
+        $script:appPublisher = 'GitHub, Inc.'
+        $script:appInstalled = $false
+        $script:appInstallerSignatureStatus = 'HashMismatch'
+        Assert-Throws { Install-LabCopilotApp $tool $script:appInstaller } 'signature/publisher verification failed'
+        $script:appInstallerSignatureStatus = 'Valid'
+        $script:appInstallerPublisher = 'Other Publisher'
+        Assert-Throws { Install-LabCopilotApp $tool $script:appInstaller } 'signature/publisher verification failed'
+        Assert-True ($script:appInstallCalls -eq 2) 'Invalid signature or publisher fails before running the installer'
+        $script:appInstallerPublisher = 'GitHub, Inc.'
+        $script:appInstallerExit = 1603
+        Assert-Throws { Install-LabCopilotApp $tool $script:appInstaller } 'installation failed \(exit 1603\)'
+        $script:appInstallerExit = 3010
+        Install-LabCopilotApp $tool $script:appInstaller
+        Assert-True $script:appInstalled 'Reboot-required MSI success still requires a valid installed executable'
+        $script:appInstalled = $false
+        $script:appInstalledVersion = '1.7.0.0'
+        Assert-Throws { Install-LabCopilotApp $tool $script:appInstaller } 'initial pinned version check'
+        $script:appInstalled = $false
+        $script:appInstalledVersion = 'unknown'
+        Assert-Throws { Install-LabCopilotApp $tool $script:appInstaller } 'invalid file version'
+    }
+    $tokens = $null
+    $parseErrors = $null
+    $bootstrapAst = [Management.Automation.Language.Parser]::ParseFile("$lab\bootstrap.ps1", [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count) { throw $parseErrors[0] }
+    & {
+        $root = 'C:\MicroHack'
+        $snapshot = "$root\host\snapshot"
+        $reportRoot = "$root\tools\report"
+        $packages = [pscustomobject]@{tools=@(
+            [pscustomobject]@{name='copilot';format='zip';executable='copilot.exe'}
+            [pscustomobject]@{name='copilot-app';format='msi';executable='C:\Program Files\GitHub Copilot\github.exe'}
+        )}
+        function Get-ChildItem { param($LiteralPath, [switch]$Recurse, [switch]$File, [switch]$Force) }
+        function Get-Item([string[]]$LiteralPath) { foreach ($path in $LiteralPath) { [pscustomobject]@{FullName=$path} } }
+        function Get-FileHash { param($LiteralPath, $Algorithm) [pscustomobject]@{Hash=('a'*64)} }
+        $assignment = $bootstrapAst.Find({
+            param($node)
+            $node -is [Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'files'
+        }, $true)
+        $inventory = @(& ([scriptblock]::Create($assignment.Right.Extent.Text)))
+        Assert-True (@($inventory | Where-Object path -EQ 'C:\MicroHack\tools\copilot\copilot.exe').Count -eq 1 -and
+            @($inventory | Where-Object path -EQ 'C:\Program Files\GitHub Copilot\github.exe').Count -eq 0) 'Normal App updates cannot invalidate frozen profile inventory; the CLI executable remains protected'
+    }
+    & {
+        $root = 'C:\MicroHack'
+        $script:desktopShortcuts = @{}
+        function New-Object([string]$ComObject) {
+            if ($ComObject -ne 'WScript.Shell') { throw 'Unexpected shortcut COM object.' }
+            $shell = [pscustomobject]@{}
+            $shell | Add-Member -MemberType ScriptMethod -Name CreateShortcut -Value {
+                param($Path)
+                $shortcut = [pscustomobject]@{Path=$Path;TargetPath='';Arguments='';WorkingDirectory='';IconLocation=''}
+                $shortcut | Add-Member -MemberType ScriptMethod -Name Save -Value { $script:desktopShortcuts[$this.Path] = $this }
+                return $shortcut
+            }
+            return $shell
+        }
+        $loop = $bootstrapAst.Find({
+            param($node)
+            $node -is [Management.Automation.Language.ForEachStatementAst] -and $node.Variable.VariablePath.UserPath -eq 'mode'
+        }, $true)
+        & ([scriptblock]::Create($loop.Extent.Text))
+        $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
+        $appLink = $script:desktopShortcuts[(Join-Path $desktop 'GitHub Copilot.lnk')]
+        Assert-True ($script:desktopShortcuts.Count -eq 3 -and $appLink.Arguments -match '-HostMode App$' -and
+            $appLink.IconLocation -eq 'C:\Program Files\GitHub Copilot\github.exe,0' -and
+            $appLink.WorkingDirectory -eq "$root\student") 'All three common desktop shortcuts are created, with an App icon and profile-aware exercise launcher'
+        foreach ($mode in 'CLI', 'VSCode') {
+            $link = $script:desktopShortcuts[(Join-Path $desktop "Start MicroHack $mode.lnk")]
+            Assert-True ($link.Arguments -eq "-NoProfile -NoExit -ExecutionPolicy Bypass -File C:\MicroHack\Start-MicroHack.ps1 -HostMode $mode" -and
+                $link.WorkingDirectory -eq "$root\student") "Existing $mode shortcut arguments and exercise directory remain unchanged"
+        }
+        $assignment = $bootstrapAst.Find({
+            param($node)
+            $node -is [Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'launcher'
+        }, $true)
+        $launcher = [scriptblock]::Create($assignment.Right.Expression.Value)
+        $dispatch = $launcher.Ast.Find({ param($node) $node -is [Management.Automation.Language.IfStatementAst] }, $true)
+        $HostMode = 'App'
+        $script:appLaunchFails = $false
+        function Start-Process([string]$FilePath, [string]$WorkingDirectory, [string]$ErrorAction) {
+            if ($script:appLaunchFails) { throw 'Synthetic App launch failure' }
+            if ($FilePath -ne 'C:\Program Files\GitHub Copilot\github.exe' -or
+                $WorkingDirectory -ne 'C:\MicroHack\student' -or $ErrorAction -ne 'Stop') { throw 'Unexpected App launch.' }
+            $script:appLaunched = $true
+        }
+        & ([scriptblock]::Create($dispatch.Extent.Text))
+        Assert-True $script:appLaunched 'App dispatch launches the actual MSI executable with the exercise working directory'
+        $script:appLaunchFails = $true
+        Assert-Throws { & ([scriptblock]::Create($dispatch.Extent.Text)) } 'Synthetic App launch failure'
+    }
+    & {
+        $script:serverManagerPreference = @{}
+        $script:serverManagerKeyExists = $false
+        $script:serverManagerCreates = 0
+        $script:serverManagerWrites = 0
+        $script:serverManagerWriteFailure = $false
+        $script:serverManagerReadMismatch = $false
+        function Test-Path([string]$LiteralPath) {
+            if ($LiteralPath -ne 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Server\ServerManager') {
+                throw 'Unexpected registry lookup in Server Manager preference test.'
+            }
+            return $script:serverManagerKeyExists
+        }
+        function New-Item([string]$Path, [switch]$Force) {
+            if ($Path -ne 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Server\ServerManager' -or -not $Force) {
+                throw 'Unexpected registry access in Server Manager preference test.'
+            }
+            $script:serverManagerPreference.Clear()
+            $script:serverManagerKeyExists = $true
+            $script:serverManagerCreates++
+        }
+        function New-ItemProperty([string]$Path, [string]$Name, [string]$PropertyType, [int]$Value, [switch]$Force) {
+            if ($Path -ne 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Server\ServerManager' -or
+                $Name -ne 'DoNotOpenAtLogon' -or $PropertyType -ne 'DWord' -or -not $Force) {
+                throw 'Unexpected registry write in Server Manager preference test.'
+            }
+            if ($script:serverManagerWriteFailure) { throw 'Synthetic preference write failure' }
+            $script:serverManagerPreference[$Name] = $Value
+            $script:serverManagerWrites++
+        }
+        function Get-ItemPropertyValue([string]$LiteralPath, [string]$Name) {
+            if ($LiteralPath -ne 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Server\ServerManager' -or $Name -ne 'DoNotOpenAtLogon') {
+                throw 'Unexpected registry read in Server Manager preference test.'
+            }
+            if ($script:serverManagerReadMismatch) { return 0 }
+            return $script:serverManagerPreference[$Name]
+        }
+        Set-LabServerManagerLogonPreference
+        Assert-True ($script:serverManagerKeyExists -and $script:serverManagerPreference.DoNotOpenAtLogon -eq 1) 'New guest suppresses only automatic Server Manager display at logon'
+        $script:serverManagerPreference.UnrelatedSetting = 'preserve'
+        Set-LabServerManagerLogonPreference
+        Assert-True ($script:serverManagerCreates -eq 1 -and $script:serverManagerWrites -eq 2 -and $script:serverManagerPreference.Count -eq 2 -and
+            $script:serverManagerPreference.UnrelatedSetting -eq 'preserve') 'Repeated preference setup is idempotent and preserves unrelated registry values'
+        $script:serverManagerReadMismatch = $true
+        Assert-Throws { Set-LabServerManagerLogonPreference } 'preference was not applied'
+        $script:serverManagerReadMismatch = $false
+        $script:serverManagerWriteFailure = $true
+        Assert-Throws { Set-LabServerManagerLogonPreference } 'Synthetic preference write failure'
+    }
     Write-Host "PASS: $script:passed offline Fabric setup assertions. No cloud requests or host installations."
 } finally {
     $env:COPILOT_HOME = $originalHome
