@@ -1,63 +1,107 @@
 # Challenge 2 - Engineer the business model
 
-[Home](README.md) | [Previous](challenge-01.md) | [Next](challenge-03.md)
+[Home](README.md) | [Previous](challenge-01.md) | [Continue to Challenge 3](challenge-03.md)
 
 ## Goal
 
-Use Copilot to author, deploy and query an explicit semantic model with meaningful,
-defensible DAX. Do not depend on a default semantic model.
+Your tables are ready, but would two people using them calculate the same answer?
 
-## Actions
+Management wants to compare performance across products and periods. Before
+building a report, you need a consistent way to connect the relevant data and
+agree what figures such as "balance" or "loss ratio" actually mean.
 
-1. Ask Copilot to explain both fact grains and draw the star. Review the dictionary:
-   one-to-many, single-direction dimension-to-fact relationships; no fact-to-fact
-   join. Explain why Channel cannot filter loan snapshots and ClaimType cannot
-   filter premiums.
-2. With the coach, pass the Direct Lake on OneLake capability gate. Resolve actual
-   Delta URLs from the completed generation. Create an explicit model from those
-   tables, export its supported TMDL or TMSL definition and inspect source/partitions.
-   Stop if OneLake Direct Lake is unavailable; a SQL endpoint connector or Import
-   partition is a different design, not an automatic fallback.
-3. Have Copilot author all relationships, descriptions, display formats and date
-   metadata. Mark the complete date table, sort month names, hide keys/raw cents,
-   and discourage implicit aggregation. Preserve a reviewable source definition.
-4. Implement at least six business measures from the brief, plus status/as-of
-   measures. Banking snapshots, NPL numerator/denominator and weighted rate must
-   use the same selected month-end. Insurance loss ratios require aligned complete
-   months and paid minus recoveries plus signed reserve movement.
-5. Review the diff, deploy the complete model definition, verify connection/SSO
-   and source access, and refresh/frame. Execute DAX reconciliations, not just
-   deployment. Compare exact counts and CHF rounded to two decimals with the
-   independently computed manifest controls.
-6. Test 2024, 2025, leap February, a single month, multiple months, empty supported
-   slices, unsupported dimensions and missing prior year. Capture blanks and
-   scope reasons rather than substituting zero for invalid contexts.
+Explore with GitHub Copilot how Fabric and Power BI can help you make those
+relationships and calculations reusable across reports. What needs to sit between
+your Lakehouse tables and the visuals? Discover an approach, understand why it
+fits, and be ready to explain your choice.
 
-Suggested prompt:
+## Your challenge
 
-> Explain the model before writing it. Separate additive flows from as-of stocks.
-> Generate reviewable TMDL or the supported model.bim equivalent using the
-> service-exported Direct Lake source seed.
-> Propose DAX and independent reconciliation queries. Show how unsupported filters,
-> partial insurance months and missing prior year behave. Do not deploy until review.
+1. **Start with the decisions.** Revisit your scenario's business brief. What
+   would management want to understand? Choose at least six business figures
+   from the brief and explain what each should mean before asking Copilot to
+   calculate it. What should happen to each answer when someone selects a different
+   month or product?
+2. **Discover how the tables fit together.** Explore your Lakehouse tables and
+   the [data dictionary](../datasets/dictionary.md) with Copilot. What does one
+   row represent in each table? Which tables describe customers, products or
+   dates, and which record business activity or balances? Have Copilot sketch the
+   relationships, then question the design: could any of them duplicate amounts
+   or make a filter affect the wrong figures?
+3. **Find a shared home for the definitions.** Where should those relationships
+   and calculations live so that different reports can use the same business
+   rules? Research Fabric and Power BI's capabilities with Copilot, and check its
+   suggestions against documentation. Ask what the proposed solution is called,
+   what it does, and how it connects to your existing Lakehouse tables. Explore
+   how it can use the data without creating an unnecessary extra copy. Explain
+   why it fits your needs before asking Copilot to build it; involve your coach
+   if you are unsure or a required capability is unavailable.
+4. **Make your definitions usable.** Review Copilot's plan, then have it help you
+   create and deploy your chosen solution in your workspace. Give business fields
+   clear names, descriptions and appropriate formats, make dates useful for
+   analysis, and keep technical identifiers out of the report author's way.
+   Create your chosen calculations and ask Copilot to explain both their logic
+   and any new language or terminology it introduces. Explore one month, several
+   months and different products. Include dates or explanatory messages wherever
+   a number needs that context, and save a reviewable definition of what you built.
+5. **Challenge the answers.** Use Copilot to query what you have deployed, then
+   compare its results with the dataset manifest's independent reference counts and totals.
+   Check exact counts and CHF amounts rounded to two decimals. Try 2024 and 2025,
+   one month and several, February across the leap year, a selection with no data,
+   and a comparison with no previous-year value. Can every filter meaningfully
+   apply to every calculation? An unavailable or misleading calculation should not
+   masquerade as zero. Keep your saved definition and a short record of the checks,
+   without passwords or tokens.
 
-## Hints
+## Copilot is your learning coach, too
 
-First: `SUM(balance)` over two years is not a portfolio balance.
-Next: derive the snapshot from the selected **date dimension**, independent of
-filtered fact availability. Stronger: test February 2025 against February 29, 2024;
-do not use a fixed 365-day offset. For ratios, align numerator and denominator
-and return blank on zero/invalid denominator.
+See [Working with Copilot throughout the MicroHack](../resources/copilot-instructions.md)
+for optional guidance you can adapt for your conversation.
 
-## Success criteria
+You do not have to arrive knowing the names of Fabric's features or how to write
+formulas. Ask Copilot to explain a relationship with a small example, walk through
+a calculation, or help you check
+one result by hand. If you already know the basics, ask it to find a selection
+that would expose a weakness in your design. Verify its explanations against the
+brief, documentation and actual query results.
 
-An explicit deployed model reads the intended completed Delta generation, retains
-source, dates, formats, descriptions and valid relationships, and executes the
-reconciliation suite. Source upload alone does not satisfy AC-05. Save private
-query results and a human-reviewed diff checkpoint.
+A question worth exploring: does adding a balance from January to a balance from
+February tell the same kind of story as adding two months of transactions?
+For a ratio, do the figures above and below the line cover the same period and
+population? Use your scenario's definitions to decide, not just a plausible formula.
+
+Try a prompt in your own words, such as:
+
+> Help me make sure different reports give consistent answers from my Lakehouse
+> tables. Start with the questions in my scenario brief and ask about my experience.
+> Help me explore where shared relationships and business calculations should
+> live in Fabric and Power BI, without making the decisions for me. Explain the
+> concepts and names we discover, and show how we can independently check the numbers.
+> Propose changes before deploying them, use my existing resources, and quiz me
+> on the choices before I meet my coach.
+
+## Coach checkpoint - explain it to unlock Challenge 3
+
+Show your human coach what you have deployed and the results of your checks. Be ready
+to explain in your own words:
+
+- How do the tables relate, and what does one row in each business table represent?
+- What did you create to share relationships and calculations across reports,
+  what is it called, and why is it needed?
+- How does it use your Lakehouse data?
+- What do your business figures mean, and why do their calculations match the brief?
+- What happens when dates or other filters change, and where are the limitations?
+- Which results did you check independently, and what did those checks show?
+
+A diagram, a worked example or a plain-language explanation is welcome. Reading
+out a generated formula is not a substitute for understanding it. **Your coach
+must approve this checkpoint before you move on to Challenge 3.**
+
+Once your coach approves, click the **"Next..."** link in the upper-right corner
+of the lab page to open Challenge 3, or use
+[Continue to Challenge 3](challenge-03.md).
 
 ## Learning resources
 
-- [Star schema guidance](https://learn.microsoft.com/en-us/power-bi/guidance/star-schema)
-- [Direct Lake overview](https://learn.microsoft.com/en-us/fabric/fundamentals/direct-lake-overview)
-- [TMDL overview](https://learn.microsoft.com/en-us/analysis-services/tmdl/tmdl-overview)
+- [Microsoft Fabric documentation](https://learn.microsoft.com/en-us/fabric/)
+- [Power BI documentation](https://learn.microsoft.com/en-us/power-bi/)

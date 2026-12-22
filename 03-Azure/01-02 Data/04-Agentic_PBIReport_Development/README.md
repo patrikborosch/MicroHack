@@ -12,6 +12,9 @@ Learn to give an agent bounded tasks, approve its plan, review source/diffs, and
 challenge its results. Explain fact grains, stock versus flow, filter scope, DAX
 reconciliation, report design, and the difference between creating an item and
 proving that it works. Manual portal experimentation is welcome.
+Turn those discoveries into a written specification with a defined sequence,
+quality gates and approval points, then use it to guide a rebuild in a second
+workspace.
 
 ```mermaid
 flowchart LR
@@ -29,10 +32,14 @@ flowchart LR
 
 Organizer: complete [provisioning and release gates](labautomation/README.md)
 before admitting participants. Each participant needs a separate Windows VM,
-identity, resource group and workspace, valid Power BI authoring entitlement, a
-GitHub Copilot seat and an approved available model. Shared F16 compute does not
-provide an author license or isolate workspaces. Do not grant capacity admin to
-participants. Workspace creation/assignment permissions must be preflighted.
+identity and resource group, valid Power BI authoring entitlement, a GitHub Copilot
+seat and an approved available model. Organizers configure and preflight the
+permissions that let participants create workspaces and assign them to the
+designated shared F16 capacity. Organizers do not need to pre-create or assign
+participant workspaces: participants use GitHub Copilot to perform both steps in
+Challenge 1. Each participant uses a separate workspace. Shared F16 compute does
+not provide an author license or isolate workspaces. Do not grant capacity admin
+to participants.
 VMs are private, reached through shared Azure Bastion; deployment hooks use
 platform inputs and checked-in nonsecret settings, not a private config mount.
 
@@ -43,8 +50,7 @@ Participant: know basic tables, relationships and aggregations. Start with
 [insurance](resources/insurance-business-brief.md) brief. Both datasets must already
 be checksum-valid on the VM. Never upload real customer or participant information.
 
-English text and a one-day format (approximately 5.5 hours including readiness and
-finish) are **delivery proposals**, not approved duration/language/cohort promises.
+The MicroHack targets a half-day format. English is the proposed delivery language.
 The reporting currency is CHF. Counts and KPI definitions are versioned
 implementation proposals pending business review.
 No regulatory, actuarial or accounting-policy compliance is claimed.
@@ -56,8 +62,9 @@ The [participant home](challenges/README.md) is the published learner entry poin
 1. [From CSV to a trusted Lakehouse](challenges/challenge-01.md)
 2. [Engineer the business model](challenges/challenge-02.md)
 3. [Brief the management team](challenges/challenge-03.md)
+4. [From exploration to specification](challenges/challenge-04.md)
 
-[Finish and cleanup](challenges/finish.md).
+[Finish and debrief](challenges/finish.md).
 
 ## Coach solutions - spoilers
 
@@ -66,26 +73,13 @@ The separate [coach home](walkthrough/README.md) introduces these references.
 1. [Lakehouse walkthrough](walkthrough/challenge-01/solution-01.md)
 2. [Semantic-model walkthrough](walkthrough/challenge-02/solution-02.md)
 3. [Report walkthrough](walkthrough/challenge-03/solution-03.md)
+4. [Specification-led rebuild walkthrough](walkthrough/challenge-04/solution-04.md)
 
 Solutions contain source-generating aids, not screenshots or evidence of a tested
 tenant journey. Keep walkthrough content out of participant starter packages.
 This repository overview, contributor guide, tests and deployment automation are
 not audience downloads. Published student and coach pages have separate navigation;
 download ZIPs carry supporting assets, not the lesson/walkthrough Markdown pages.
-
-## Source and release status
-
-Run the credential-free [local checks](tests/README.md). Live deployment, execution,
-DAX reconciliation, rendering, entitlement, isolation and policy tests remain
-**NOT VALIDATED**. [Release evidence](resources/release-gates.md) separates local
-checks from the independently witnessed event pilot. Direct Lake on OneLake is the
-intended teaching path; unavailable APIs/tooling or invalid binding block that path.
-Do not silently replace it with Import or declare an empty report complete.
-
-See the [contributor learning guide](CONTRIBUTING.md). The requested legacy-style
-folder is retained deliberately; upstream recommends lowercase names with hyphens.
-Confirm that exception with maintainers before publication. Source template and
-the preceding Talk to your data MicroHack are unchanged.
 
 ## Learning resources
 
