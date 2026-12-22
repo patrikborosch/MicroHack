@@ -1,30 +1,71 @@
-# Release gates and evidence
+# Release gates and evidence - organizer working checklist
 
-**Testing; no live acceptance criterion has passed.** Proposed baseline IDs are
-retained for traceability. Local tests are builder evidence, not an independent
-release verdict. Do not put participant identities, private IDs, tokens,
-screenshots or internal documents in this public file.
+Last reviewed: **2026-12-22**.
 
-| ID | Evidence required before release | Initial live state |
+This is a living checklist for organizers and maintainers, not participant content
+or the specification participants create during the exercise. Existing AC IDs are
+retained; AC-13 and AC-14 cover the new challenge and portal delivery.
+
+The organizer has reported that the lab has been tested. The old blanket statement
+that no live criterion has passed is not a current assessment and has been removed.
+Record which revision, environment and checks that testing covered before assigning
+individual PASS results. An absent evidence reference means evidence still needs
+to be recorded or reconciled, not that testing never happened.
+
+**Current scope:** merge fork `main` at
+`c8c8a92acf514455164404f5b2756826e26a51fd` into the portal's fixed source branch,
+`patrikborosch-agentic-power-bi-microhack`, retaining its eight unique commits.
+The reviewed content commit `3451b4bc22fea690cbb4f19a93cd0266db491ebc` and deployment
+fix commit `cb2f3d815d795267c1870379199d2976e8cd7262` were already pushed to the fork;
+this branch sync corrects the source-branch mismatch. Merge commit and target push
+confirmation are PENDING in this pre-commit record. Portal refresh/import,
+publication, audience separation and live readiness remain unverified.
+
+The user explicitly confirmed retaining the portal branch's existing participant
+capacity-Admin setup and reconciling documentation/warnings only. Existing frozen
+package/profile setup, activation-group exception and immutable source pins are
+preserved; no new VM, policy or portal setup is implemented by this merge.
+
+## Review after every change or activity
+
+1. Read this checklist when starting or resuming work on the MicroHack.
+2. After each correction, implementation, test or other activity, identify the
+   affected AC IDs and review the related participant, coach and organizer material.
+3. Update the current record and affected change-log entry. Distinguish a text edit,
+   an agreed decision, implemented setup and observed test results. If there is no
+   release impact, record that the impact review found none.
+4. Mark affected earlier results **NEEDS RECHECK** when behavior, requirements or
+   evidence assumptions change. Preserve what the previous result actually covered.
+5. Record the next unresolved action and carry this checklist into session handoffs.
+   Review it after authorized validation; do not run deployments, alter infrastructure
+   or expand the task's scope merely to fill a checklist row.
+
+Use **PASS** or **FAIL** only for an executed check with an expected result and
+observed evidence. Use **USER-REPORTED** for organizer-supplied results,
+**PENDING** for outstanding work or evidence, and **NEEDS RECHECK** for an affected
+previous result. "Text updated" is not a runtime PASS. Independent release review
+remains separate from implementation.
+
+## Acceptance checklist
+
+| ID | Acceptance condition | Current record / next check |
 | --- | --- | --- |
-| AC-01 | Three challenge/solution pairs, finish, contributor guide, repository structure and link checks | NOT VALIDATED |
-| AC-02 | Both deterministic scenarios, six dimensions/two facts, schema/keys/FKs/dates and independent controls | NOT VALIDATED |
-| AC-03 | Fresh VM has both checksum-valid scenarios; each CSV <25 MB and scenario <50 MB | NOT VALIDATED |
-| AC-04 | Workspace assignment, uploaded files, successful notebook job, Delta count/control queries, identical second run | NOT VALIDATED |
-| AC-05 | Deployed explicit Direct Lake model, dates/relationships/formats/descriptions, six-plus measures and executed DAX assertions | NOT VALIDATED |
-| AC-06 | Two populated PBIR pages, actual model binding, reconciled totals, rendered/filter evidence and review iteration | NOT VALIDATED |
-| AC-07 | Shared run then at least two participant deployments/reruns, interrupted recovery and private credential output | NOT VALIDATED |
-| AC-08 | Every pilot identity has Copilot/model availability, workspace assignment and enabled author license | NOT VALIDATED |
-| AC-09 | Actual supported ItemCreation policy allows four types and denies another through each route; managed SQL endpoint verified | NOT VALIDATED |
-| AC-10 | A cannot read/write/list B's workspace or log on to B's VM; no shared secrets. Original no-participant-capacity-admin condition superseded by user-directed shared-capacity Admin grants; reassess isolation/disruption | NOT VALIDATED; ORIGINAL ADMIN CONDITION SUPERSEDED |
-| AC-11 | Complete path through CLI and separately configured VS Code Agent; both discover complete Fabric bundles and authenticate Core MCP/list workspaces before Challenge 1; frozen versions retained | NOT VALIDATED |
-| AC-12 | Independent static/live/cleanup evidence and measured F16 concurrency; approved event-duration gate | NOT VALIDATED |
+| AC-01 | Four discovery-led challenges, matching coach guidance, finish and navigation; no future-task spoilers in shared Copilot guidance. | The four-challenge participant and coach content is integrated into the repository for the portal trial, including the fourth coach-walkthrough link. Question-first support, graduated hints and human checkpoints retained. Commit/push confirmation and portal publication/verification PENDING. |
+| AC-02 | Both synthetic CHF scenarios retain their documented tables, relationships, dataset versions and independent reference controls. | Data and generator unchanged in this text-editing session. Retain prior results against their actual dataset revision; reconcile test evidence. |
+| AC-03 | A fresh participant VM contains both intact scenarios, manifest, dictionary and briefs; validation succeeds without modifying files. Each CSV remains below 25 MB and each scenario below 50 MB. | Readiness text retains the validation command. No fresh VM check performed here; reconcile existing evidence and recheck when staging changes. |
+| AC-04 | Participants create their workspace on the supplied capacity and their Lakehouse, choose a file landing location and loading method, produce complete Delta Lake tables, and demonstrate unchanged counts/totals on rerun. | Walkthrough 1 offers a balanced, question-led comparison of Notebooks and Dataflows Gen2 only as a graduated hint after exploration, without code examples or a required method. Both face the same outcome checks; environment/skill support and policy compatibility still need verification under AC-09. |
+| AC-05 | Participants discover and explain the shared business layer, deploy the intended explicit semantic model, implement at least six business calculations and verify results independently. | Coach questions preserve discovery before naming the model/DAX. Walkthrough 2 now uses plain-language modeling, binding, deployment and verification guidance instead of URLs, API instructions or code examples. Date/scope/control checks retained. Reconcile runtime evidence. |
+| AC-06 | Two populated report pages use the intended model, display reconciled values and meaningful interactions, and demonstrate a reviewed improvement and defensible insights. | Coach walkthrough adds management questions, hints, two insights/one limitation and human approval before Challenge 4 instead of cleanup. Existing report evidence must be matched to the reviewed revision; no new render test performed here. |
+| AC-07 | Shared and participant deployments support a mixed cohort of new and already complete labs, safe retries and interrupted recovery without suppressing real failures or exposing credentials. | Fixes committed to fork branch `patrikborosch-lab-deployment-rerun-fixes`, commit `cb2f3d815d795267c1870379199d2976e8cd7262`. Prior offline checks were reported; current platform-hook fixture limitations and live rerun evidence remain to be resolved. |
+| AC-08 | Assigned participant identities have the required authoring entitlement, Copilot/model access and permissions to create and capacity-assign both workspaces under this branch's approved access policy. | Existing participant capacity-Admin setup retained by explicit user confirmation during branch sync; not a least-privilege assignment grant. Participants still create their own workspaces. Record tested access privately, including the second workspace, and reconcile broader shared-capacity privileges with AC-09/AC-10. |
+| AC-09 | Item-creation permissions support the approved learner approaches while enforcing the agreed resource boundaries; any managed dependencies are accounted for. | NEEDS RECHECK: user explicitly includes Dataflows as a learner choice, which requires revisiting the original four-item-type restriction and checking event capabilities/permissions. No policy was changed here; do not silently relax controls or claim instructions enforce them. |
+| AC-10 | Participants cannot access one another's workspaces or VMs; neither rebuild nor retries cross participant boundaries, and secrets are not shared. Reassess isolation and disruption risks under the retained shared capacity-Admin policy. | NEEDS RECHECK: original no-participant-capacity-admin condition was superseded by the user-directed 2026-11-25 change, retained explicitly during this merge. Shared capacity administration can affect other participants; no isolation or disruption test performed here. |
+| AC-11 | VS Code Agent, Copilot CLI and GitHub Copilot App each have a working desktop entry point, individual sign-in, exercise-folder access and the required Fabric skills. | Existing frozen bundles, per-profile initializer and CLI/VS Code shortcuts retained from portal branch; confirm Core MCP connection and each host independently. App setup/shortcut remains planned. This merge does not demonstrate working live sign-in or authoring. |
+| AC-12 | The complete four-challenge journey fits the half-day format at the intended cohort size, with organizer-owned cleanup and an independent readiness review. | Half-day is the agreed format. Measure pacing and shared-F16 concurrency for the revised journey. Cleanup text assigns both workspaces and infrastructure to organizers; reconcile teardown evidence. |
+| AC-13 | After creating a second workspace, participants write a specification before rebuilding, obtain coach approval, execute it in a fresh conversation, record quality-gate results and compare outcomes without depending on the first workspace. | New coach solution covers the agreement, measurable gates, both human checkpoints, fresh-chat execution, actual dependency checks, independent controls and completed-stage retry. End-to-end pilot PENDING; no runtime PASS added. |
+| AC-14 | Participant-facing supporting documents open from the MicroHack portal on a laptop; published navigation includes Challenge 4, while coach and organizer material remain separate. | 2026-12-22 source audit: supporting Markdown targets exist in review copies, but portal routes/publication remain unverified. Local packaging tests model files in a prepared tree, not the real importer. Newly added coach-to-participant links conflict with that model's audience exclusions; organizer-only documents also need explicit audience review. Obtain an actual failing portal page/link and inspect import behavior before changing addresses. |
 
-Keep a private row per assertion: ID, source ref, dataset hash, configuration/host,
-expected, actual, status (PASS/FAIL/NOT VALIDATED), timestamp and evidence location.
-Record exact count comparisons; currency comparisons round independent values to
-two decimals, not an arbitrary percentage tolerance. Record zero/invalid denominators
-and date/scope cases. Successful REST 202/upload is not execution/query/render proof.
+## Current change and follow-up log
 
 The user-directed access change on 2026-11-25 grants every subscription participant
 capacity Admin, as in the neighboring lab. This replaces the earlier Contributor
@@ -33,23 +74,106 @@ does not constitute a pass. Independently validate the remaining workspace/VM
 isolation assertions, shared-capacity disruption risk and AC-09 ItemCreation
 enforcement with participant capacity-admin privileges before admission.
 
-## Unresolved event decisions
+| Date | Change / activity | Affected gates | Follow-up |
+| --- | --- | --- | --- |
+| 2026-12-22 | Portal source was identified as fixed to `patrikborosch-agentic-power-bi-microhack`, not fork `main` or the rerun-fixes branch. Merging fork main `c8c8a92acf514455164404f5b2756826e26a51fd` into former portal head `998331174aecdea2e3b537db4c55b1cd1cb06b2f` in an isolated worktree. Retained existing redacted diagnostics, native secure parameters, frozen setup and temporary activation defaults alongside retry/idempotency fixes and all four reviewed challenges. User explicitly confirmed retaining participant capacity Admin; reconciled documentation accordingly. | AC-01, AC-07, AC-08, AC-09, AC-10, AC-11, AC-14 | Target push and resulting merge SHA await remote confirmation in this pre-commit record. User refreshes the existing import only after verified push. No portal refresh, provisioning, source-pin update or live readiness result claimed. |
+| 2026-12-22 | Integrated exactly 16 selected reviewed Markdown files into the repository for the user-led portal trial; added the missing fourth coach-walkthrough link in the root README. Review source copies, deployment scripts, datasets, source pins and all setup remain unchanged. Commit and normal fork push requested; remote confirmation PENDING in this pre-commit record. | AC-01, AC-03, AC-05, AC-06, AC-09, AC-11, AC-12, AC-13, AC-14 | Confirm the pushed revision separately, then inspect actual participant/coach portal sessions after the organizer restarts/imports. Portal links, four-challenge packaging, audience filtering, VM content/setup and policy compatibility remain pending; no runtime PASS added. |
+| 2026-12-21 | README now describes permission-based workspace creation, half-day delivery and four challenges; old source/release section removed. | AC-01, AC-08, AC-12 | Review remaining preview wording and notebook-specific overview diagram for consistency; do not infer current readiness from old labels. |
+| 2026-12-21 | Challenges 1-3 rewritten for mixed technical/business audiences, discovery, Copilot as learning coach, evidence and mandatory human coach checkpoints. | AC-01, AC-04, AC-05, AC-06 | Coach alignment now reflected in review copies; evaluate the revised learning journey in the authorized pilot. |
+| 2026-12-21 | Challenge 4 added; Challenge 3, indexes, debrief and second-workspace cleanup references adjusted. | AC-01, AC-08, AC-10, AC-12, AC-13, AC-14 | Coach coverage now drafted; verify second-workspace permissions/isolation and update portal navigation during integration. |
+| 2026-12-21 | Participant finish emphasizes reflection and future organizational use; cleanup guide is organizer-facing. | AC-01, AC-12 | Keep deletion/export duties out of participant material; do not promise download capabilities not confirmed by the platform. |
+| 2026-12-21 | Readiness reordered VM-first; three Copilot tools and skill discovery added; participant initialization-script and technical-version checks removed. | AC-03, AC-08, AC-11 | VM/image changes deferred. Verify skill readiness and any required per-user preparation without assuming the text change implements it. |
+| 2026-12-21 | Shared Copilot guidance rewritten, linked from all challenges, then stripped of later-challenge previews and the final explanatory section. | AC-01, AC-14 | Verify links in the portal once publishing behavior is known. Guidance is optional and not automatically activated by its filename/location. |
+| 2026-12-21 | Portal-link issue distinguished from VM-local file access. | AC-14 | Obtain the failing portal page, establish supported document publishing/routes and verify links from a participant laptop. |
+| 2026-12-21 | Release checklist updated to the current four-challenge design and recurring impact-review process. | AC-01 through AC-14 | Continue updating this checklist after subsequent activities; do not turn pending evidence into a PASS without a result. |
+| 2026-12-21 | Compared coach guide and walkthroughs with all four participant challenges and scenario/design briefs; added question banks, graduated hints and evidence-based approvals while retaining technical references. Created Walkthrough 4 and corrected Challenge 3 progression. | AC-01, AC-04, AC-05, AC-06, AC-09, AC-10, AC-12, AC-13, AC-14 | Review-copy editorial work only. Integrate and publish coach-only materials deliberately; pilot the revised experience. Do not expose reference answers upfront or treat the original loader's markers as universal requirements. |
+| 2026-12-21 | Local Markdown-link check: all 25 document links across the coach guide and four walkthroughs resolve in the review copies. New coach solution opened on canvas. | AC-01, AC-14 | Narrow local check only; helper-source assets, portal publishing/routes and live learner execution were not validated by this check. |
+| 2026-12-21 | User-directed: removed all notebook hints, commands, API links and loader-specific layout/marker requirements from Walkthrough 1. Replaced them with method-neutral planning, execution, reconciliation and recovery guidance; Dataflows explicitly accepted subject to environment support. Updated coach index and Walkthrough 2's inherited-loader assumption. | AC-01, AC-04, AC-05, AC-09 | Review-copy text only. Verify Dataflow capability and required item permissions during authorized setup work; retain discovery-first coaching and identical correctness/rerun standards for every approach. |
+| 2026-12-21 | User refinement: Walkthrough 1 now suggests both Notebooks and Dataflows Gen2 through comparison questions after initial discovery, with no code examples and no preferred solution. | AC-01, AC-04, AC-09 | Supersedes the previous removal of all notebook hints, not the removal of implementation code. Confirm environment, permissions and Copilot support for the chosen approach; no setup changes or runtime validation performed. |
 
-Q-01: language, duration, participant count and concurrent notebooks.
-Q-02: managed platform versus customer-tenant delivery scope.
-Q-03: account tenant, E5/Pro stock, approved models, processing locations and budget.
-Q-04: item-policy availability/route coverage and managed SQL endpoint dependency.
-Q-05: CHF is confirmed; business approval of proposed sizes/grains/KPIs and
-AC thresholds remains outstanding.
-Q-06: image/OS license, VM size/access, regions, budget and retention.
-Access is now shared Azure Bastion with private VMs (user-confirmed). The source
-defaults to licensed Windows Server, but image/SKU availability, regional quota,
-cost and retention still need event-specific validation and approval.
-Q-07: maintainer approval of the requested legacy-style folder.
-Q-08: explicit requirements baseline sign-off.
+## Evidence handling
 
-FR-10 is a launch blocker when enforcement is unsupported unless an explicit
-exception is approved; instructions or workspace roles cannot waive it.
-No measured F16 cohort limit or validated prices exist. Before promotion from
-Testing, attach authorized pilot results and have an independent reviewer assess
-the complete Must set. Builders do not self-certify release.
+Branch-sync checks (2026-12-22): merged helper tests passed 72 offline assertions;
+an OS-temp provider-double harness passed 42 assertions covering native CLR secure
+parameters, the retained participant Admin roster, transient-read retry/exhaustion,
+tag-key casing, complete reuse, mixed recovery, pending/lost-response convergence,
+fail-closed unknown/ownership states and redacted diagnostics. All six deployment
+PowerShell scripts parsed. These are merge-integration checks, not Azure/Fabric
+deployment, actual portal import or live readiness results. Existing platform-hook
+fixtures still need final-state provider doubles for the idempotency path.
+
+Link audit (2026-12-22): scanned 90 relative link occurrences across review
+Markdown. Five missing targets belong to the organizer automation guide and were
+not copied into this Markdown-only review set; they are not demonstrated portal
+failures. Participant/coach supporting Markdown targets exist locally. Windows
+file-existence checks do not prove case-sensitive web resolution or rendered
+portal behavior.
+
+Organizer recalled the first failed readiness link appearing to target a local
+Windows banking path. Treat this as USER-REPORTED, not a captured destination.
+Current readiness review copy uses relative Markdown document links, not local
+file hyperlinks. An open MicroHack content-management tab was discovered, but
+two read-only browser observations returned PAGE_CHANGED/document unavailable;
+the tab was released without modifications. Portal routing and imported content
+version therefore remain unverified. No more URL guessing or publication changes
+were performed.
+
+Read-only inspection of the deployment-fix worktree's content-preparation
+configuration and packaging tests found that the tests explicitly model packaging,
+not the platform importer. Their model excludes participant challenge pages from
+the coach side; our new coach-to-participant links therefore need an audience-aware
+resolution. The model also retains shared resources, including documents now
+designated organizer-only; verify audience filtering before publication. Updated
+review copies are now integrated into the repository for the portal trial, but
+import and publication are unverified. The local packaging model still expects
+three challenges rather than four. AC-01/AC-14 remain pending portal
+verification; no speculative URL replacements made.
+
+Editorial review (2026-12-21): removed code examples, technical endpoint paths,
+test commands and helper/example source links from Walkthrough 3. Replaced them
+with plain-language report creation, binding and verification guidance; retained
+internal navigation and the design-brief link. AC-01/AC-06 reviewed: source
+validation, deployed rendering, filter checks and before/after evidence remain
+required; no runtime result added.
+
+Editorial review (2026-12-21): removed technical URLs, API payload/endpoint
+snippets, helper commands and source-code links from Walkthrough 2. Retained
+internal page navigation, discovery-led coaching and model correctness checks.
+AC-01/AC-05 reviewed: documentation-only change; no runtime evidence added.
+
+Latest editorial review (2026-12-21): removed the delegated-access/organizer-token
+sentence from Walkthrough 1 as requested. AC-01/AC-04 reviewed: wording-only
+correction; no execution guidance, permissions or setup changed.
+
+Keep detailed evidence privately: AC ID, tested source revision, dataset version,
+host/configuration, expected result, observed result, status, date, reviewer and
+evidence location. Public records must not expose participant identities, private
+resource IDs, credentials, screenshots or internal documents.
+
+Use exact count comparisons and independent CHF totals rounded to two decimals;
+record date/filter selections and unsupported cases. A successful upload or
+accepted deployment request alone does not demonstrate execution, correct
+calculations or a working report.
+
+## Decisions and dependencies to carry forward
+
+- **Confirmed direction:** half-day format, CHF scenarios, participant-created
+  workspaces, open loading-method exploration, human coach checkpoints, four
+  challenges, specification-led second build and organizer-owned cleanup.
+- **Portal:** supporting-document publication and navigation remain unresolved
+  pending the actual page/URL. Keep participant, coach and organizer audiences separate.
+- **VM:** App setup, desktop shortcuts and user-profile readiness are separate
+  future validation/setup work; existing CLI/VS Code profile setup is preserved,
+  not newly implemented or live-tested by this merge.
+- **Permissions:** reconcile approved item types with the loading-method freedom;
+  retain the explicitly approved participant capacity-Admin policy on this branch
+  and independently assess its broader isolation/disruption implications.
+- **Event delivery:** confirm available models, entitlements, cohort size, pacing,
+  costs and retention for the event. English remains the proposed language.
+- **Integration:** the 16 selected reviewed Markdown files are in the repository;
+  this merge brings them to the portal's configured branch without changing the
+  portal. Target merge commit and push confirmation remain pending in this
+  pre-commit record; refresh/import success must be observed separately.
+  Update publication/staging references and integrity records only through separately
+  authorized work after the revision is known. Existing VM source pins are unchanged.
+  Do not assume repository integration updates imported portal or deployed VM content.

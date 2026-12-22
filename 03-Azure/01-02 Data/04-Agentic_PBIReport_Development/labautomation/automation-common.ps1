@@ -55,7 +55,7 @@ function Get-LabPlatformContext {
         if ($region -notmatch '^[a-z0-9]+$') { throw 'Invalid preferred Azure region.' }
     }
     foreach ($provider in 'Microsoft.Fabric', 'Microsoft.Compute', 'Microsoft.Network') {
-        $registration = @(Invoke-LabAzureOperation { Get-AzResourceProvider -ProviderNamespace $provider -ErrorAction Stop } 'Read resource-provider registration')
+        $registration = @(Invoke-LabAzureOperation { Get-AzResourceProvider -ProviderNamespace $provider -ErrorAction Stop } 'Read resource-provider registration' -RetryRead)
         if (@($registration | Where-Object RegistrationState -EQ 'Registered').Count -eq 0) {
             if (@($registration | Where-Object RegistrationState -EQ 'Registering').Count -eq 0) {
                 $null = Invoke-LabAzureOperation { Register-AzResourceProvider -ProviderNamespace $provider -ErrorAction Stop } "Register $provider"
@@ -66,7 +66,7 @@ function Get-LabPlatformContext {
                 $remaining = [int][Math]::Floor(($deadline - [DateTimeOffset]::UtcNow).TotalSeconds)
                 if ($remaining -lt 1) { break }
                 Start-Sleep -Seconds ([Math]::Min(5, $remaining))
-                $registration = @(Invoke-LabAzureOperation { Get-AzResourceProvider -ProviderNamespace $provider -ErrorAction Stop } "Wait for $provider registration")
+                $registration = @(Invoke-LabAzureOperation { Get-AzResourceProvider -ProviderNamespace $provider -ErrorAction Stop } "Wait for $provider registration" -RetryRead)
                 if (@($registration | Where-Object RegistrationState -EQ 'Registered').Count -gt 0) {
                     $registered = $true
                     break
@@ -115,7 +115,7 @@ function Get-LabRegionImage {
             }
         }
     }
-    $network = Invoke-LabAzureOperation { Get-AzResourceProvider -ProviderNamespace 'Microsoft.Network' -ErrorAction Stop } 'Read network regions'
+    $network = Invoke-LabAzureOperation { Get-AzResourceProvider -ProviderNamespace 'Microsoft.Network' -ErrorAction Stop } 'Read network regions' -RetryRead
     $bastionLocations = @($network.ResourceTypes | Where-Object ResourceTypeName -EQ 'bastionHosts' | ForEach-Object Locations |
         ForEach-Object { $_.Replace(' ', '').ToLowerInvariant() })
     foreach ($region in $Regions) {
@@ -241,20 +241,211 @@ function Write-LabDeploymentDiagnostics {
     }
 }
 
+function Test-LabTransientReadException {
+    param([Exception]$Exception)
+    $transient = $false
+    for ($current = $Exception; $null -ne $current; $current = $current.InnerException) {
+        if ($current -is [UnauthorizedAccessException] -or $current -is [ArgumentException] -or
+            $current -is [Security.Authentication.AuthenticationException]) { return $false }
+        if ($current -is [Net.Http.HttpRequestException] -and $null -ne $current.StatusCode) {
+            if ([int]$current.StatusCode -notin 408, 429, 500, 502, 503, 504) { return $false }
+            $transient = $true
+        }
+        if ($current -is [TimeoutException] -or
+            ($current -is [Net.Sockets.SocketException] -and $current.SocketErrorCode -in
+                [Net.Sockets.SocketError]::ConnectionReset, [Net.Sockets.SocketError]::ConnectionAborted,
+                [Net.Sockets.SocketError]::NetworkReset, [Net.Sockets.SocketError]::TimedOut)) {
+            $transient = $true
+        }
+    }
+    return $transient
+}
+
 function Invoke-LabAzureOperation {
-    param([scriptblock]$Operation, [string]$Description, [object[]]$SensitiveValues = @())
+    param([scriptblock]$Operation, [string]$Description, [object[]]$SensitiveValues = @(), [switch]$RetryRead)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Write-Host "[lab] $([DateTimeOffset]::UtcNow.ToString('o')) START $Description"
+    $attempt = 0
+    $maxAttempts = if ($RetryRead) { 4 } else { 1 }
     try {
         if (Get-Command Update-MhhToken -ErrorAction SilentlyContinue) { Update-MhhToken | Out-Null }
-        & $Operation 3>$null 4>$null 5>$null 6>$null
-        Write-Host "[lab] DONE $Description ($([Math]::Round($timer.Elapsed.TotalSeconds, 1))s)"
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            try {
+                if ($RetryRead) {
+                    # Discard partial output from a failed read before retrying it.
+                    $result = @(& $Operation 3>$null 4>$null 5>$null 6>$null)
+                    Write-Host "[lab] DONE $Description ($([Math]::Round($timer.Elapsed.TotalSeconds, 1))s)"
+                    return $result
+                }
+                & $Operation 3>$null 4>$null 5>$null 6>$null
+                Write-Host "[lab] DONE $Description ($([Math]::Round($timer.Elapsed.TotalSeconds, 1))s)"
+                return
+            } catch {
+                if (-not $RetryRead -or $attempt -ge $maxAttempts -or
+                    -not (Test-LabTransientReadException $_.Exception)) { throw }
+                $delay = [int](1000 * [Math]::Pow(2, $attempt)) + (Get-Random -Minimum 0 -Maximum 501)
+                Write-Warning "$Description transient read failure (attempt $attempt/$maxAttempts); retrying in $delay ms."
+                Start-Sleep -Milliseconds $delay
+            }
+        }
     }
     catch {
         Write-Host "[lab:error] FAILED $Description ($([Math]::Round($timer.Elapsed.TotalSeconds, 1))s)"
         Write-LabExceptionDiagnostic $_ -SensitiveValues $SensitiveValues
-        throw [InvalidOperationException]::new("$Description failed. See redacted [lab:error] and [lab:diagnostic] entries above.")
+        $detail = if ($RetryRead) { " Read attempts: $attempt/$maxAttempts; exception type: $($_.Exception.GetType().FullName)." } else { '' }
+        throw [InvalidOperationException]::new("$Description failed.$detail See redacted [lab:error] and [lab:diagnostic] entries above.")
     }
+}
+
+function Get-LabTagMismatch {
+    param([System.Collections.IDictionary]$Actual, [hashtable]$Expected)
+    foreach ($key in $Expected.Keys) {
+        # Azure tag names are case-insensitive, unlike SDK Dictionary<string,string> keys.
+        $keys = @(if ($Actual) { $Actual.Keys | Where-Object { $_ -ieq $key } })
+        if ($keys.Count -eq 0) { "$key (missing)" }
+        elseif ($keys.Count -ne 1) { "$key (ambiguous)" }
+        elseif ($Actual[$keys[0]] -ne $Expected[$key]) { "$key (different)" }
+    }
+}
+
+function Get-LabTagValue {
+    param([System.Collections.IDictionary]$Tags, [string]$Name)
+    $keys = @(if ($Tags) { $Tags.Keys | Where-Object { $_ -ieq $Name } })
+    if ($keys.Count -ne 1) { throw "Required tag $Name is missing or ambiguous." }
+    return $Tags[$keys[0]]
+}
+
+function Wait-LabDeploymentState {
+    param(
+        [string]$ResourceGroupName, [string]$DeploymentName, [hashtable]$Tags,
+        [hashtable[]]$RequiredResources, [string]$ImplicitVmId = '',
+        [ValidateRange(1, 6000)][int]$TimeoutSeconds = 6000,
+        [ValidateRange(1, 1200)][int]$MaxChecks = 1200
+    )
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    for ($check = 0; $check -lt $MaxChecks; $check++) {
+        if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) { break }
+        Assert-LabResourceGroup -Name $ResourceGroupName -Tags $Tags -ImplicitVmId $ImplicitVmId
+        $records = @(Invoke-LabAzureOperation {
+            Get-AzResourceGroupDeployment -ResourceGroupName $ResourceGroupName -ErrorAction Stop
+        } 'Read deployment state' -RetryRead | Where-Object DeploymentName -EQ $DeploymentName)
+        if ($records.Count -gt 1) { throw 'Ambiguous deployment state.' }
+        $deploymentState = if ($records.Count) { [string]$records[0].ProvisioningState } else { 'Missing' }
+        if ($deploymentState -notin 'Missing', 'Succeeded', 'Failed', 'Canceled', 'Cancelled', 'Accepted', 'Running', 'Ready', 'Creating', 'Updating') {
+            throw 'Unknown deployment state; no deployment was replayed.'
+        }
+        $pending = $deploymentState -in 'Accepted', 'Running', 'Ready', 'Creating', 'Updating'
+        $complete = $true
+        $resources = @(Invoke-LabAzureOperation { Get-AzResource -ResourceGroupName $ResourceGroupName -ErrorAction Stop } 'Read required resources' -RetryRead)
+        $queue = [Collections.Queue]::new()
+        foreach ($spec in $RequiredResources) { $queue.Enqueue($spec) }
+        while ($queue.Count) {
+            $spec = $queue.Dequeue()
+            $matches = @($resources | Where-Object ResourceId -EQ $spec.Id)
+            if ($matches.Count -eq 0) { $complete = $false; continue }
+            if ($matches.Count -ne 1) { throw 'Ambiguous required resource identity.' }
+            $path = "$($spec.Id)?api-version=$($spec.ApiVersion)"
+            if ($spec.Kind -eq 'Bootstrap') { $path += '&$expand=instanceView' }
+            $remaining = [int][Math]::Floor($TimeoutSeconds - $timer.Elapsed.TotalSeconds)
+            if ($remaining -lt 1) { throw 'Required deployment completion timed out.' }
+            $detail = Invoke-LabArmRequest -Path $path -ReadState -TimeoutSeconds ([Math]::Min(300, $remaining))
+            $properties = $detail.properties
+            $state = if ($properties.ContainsKey('provisioningState')) { [string]$properties.provisioningState } else { '' }
+            if ($state -in 'Creating', 'Updating', 'Accepted', 'Running', 'InProgress', 'Deleting') {
+                $pending = $true; $complete = $false; continue
+            }
+            if ($state -in 'Failed', 'Canceled', 'Cancelled') { $complete = $false; continue }
+            if ($state -ne 'Succeeded') { throw "Required resource provisioning state is unknown: $($spec.Id)." }
+            switch ($spec.Kind) {
+                'Bootstrap' {
+                    if (-not $properties.ContainsKey('instanceView') -or -not $properties.instanceView -or
+                        -not $properties.instanceView.ContainsKey('executionState')) { throw 'Bootstrap completion is unknown; no deployment was replayed.' }
+                    $execution = [string]$properties.instanceView.executionState
+                    if ($execution -in 'Pending', 'Running') { $pending = $true; $complete = $false }
+                    elseif ($execution -in 'Failed', 'Canceled', 'Cancelled', 'TimedOut') { $complete = $false }
+                    elseif ($execution -eq 'Succeeded') {
+                        $exitCode = 0
+                        if (-not $properties.instanceView.ContainsKey('exitCode') -or
+                            -not [int]::TryParse([string]$properties.instanceView.exitCode, [ref]$exitCode)) { throw 'Bootstrap exit status is unknown.' }
+                        if ($exitCode -ne 0) { $complete = $false }
+                    } else { throw 'Unknown bootstrap execution state.' }
+                }
+                'VirtualMachine' {
+                    if (-not $properties.ContainsKey('storageProfile') -or -not $properties.storageProfile.ContainsKey('osDisk') -or
+                        -not $properties.storageProfile.osDisk.ContainsKey('managedDisk') -or
+                        -not $properties.storageProfile.osDisk.managedDisk.ContainsKey('id')) { throw 'VM OS disk identity is unknown.' }
+                    $diskId = [string]$properties.storageProfile.osDisk.managedDisk.id
+                    $groupPrefix = $spec.Id.Substring(0, $spec.Id.IndexOf('/providers/', [StringComparison]::OrdinalIgnoreCase))
+                    if (-not $diskId.StartsWith("$groupPrefix/providers/Microsoft.Compute/disks/", [StringComparison]::OrdinalIgnoreCase)) { throw 'VM OS disk is outside its owned resource group.' }
+                    $queue.Enqueue(@{ Id = $diskId; ApiVersion = '2024-03-02'; Kind = 'Disk'; VmId = $spec.Id })
+                }
+                'Disk' {
+                    if (-not $detail.ContainsKey('managedBy') -or $detail.managedBy -ne $spec.VmId) { throw 'OS disk is not attached to its expected owned VM.' }
+                }
+                'Capacity' {
+                    if (-not $detail.ContainsKey('sku') -or $detail.sku.name -ne 'F16' -or -not $properties.ContainsKey('state')) { throw 'Shared F16 readiness is unknown.' }
+                    if ($properties.state -in 'Paused', 'Suspended', 'Deleted', 'Failed') { throw 'Shared capacity is not active; inspect its state before retrying.' }
+                    if ($properties.state -ne 'Active') {
+                        if ($properties.state -notin 'Provisioning', 'Creating', 'Updating', 'Resuming', 'Scaling') { throw 'Unknown shared capacity state.' }
+                        $pending = $true; $complete = $false
+                    }
+                }
+                'VirtualNetwork' {
+                    if (-not $properties.ContainsKey('subnets')) { throw 'Shared subnet readiness is unknown.' }
+                    foreach ($name in $spec.SubnetNames) {
+                        $subnet = @($properties.subnets | Where-Object name -EQ $name)
+                        if ($subnet.Count -eq 0) { $complete = $false; continue }
+                        if ($subnet.Count -ne 1) { throw 'Ambiguous shared subnet identity.' }
+                        $subnetState = $subnet[0].properties.provisioningState
+                        if ($subnetState -in 'Creating', 'Updating', 'Deleting') { $pending = $true; $complete = $false }
+                        elseif ($subnetState -in 'Failed', 'Canceled', 'Cancelled') { $complete = $false }
+                        elseif ($subnetState -ne 'Succeeded') { throw 'Shared subnet provisioning state is unknown.' }
+                    }
+                }
+            }
+        }
+        if (-not $pending) { return @{ Complete = $complete; DeploymentState = $deploymentState } }
+        if ($timer.Elapsed.TotalSeconds + 5 -ge $TimeoutSeconds) { break }
+        Start-Sleep -Seconds 5
+    }
+    throw 'Required deployment completion timed out; inspect status before rerunning. No pending deployment was replayed.'
+}
+
+function Invoke-LabConvergentDeployment {
+    param(
+        [string]$ResourceGroupName, [string]$DeploymentName, [hashtable]$Tags,
+        [hashtable[]]$RequiredResources, [string]$ImplicitVmId = '', [scriptblock]$Deploy,
+        [ValidateRange(1, 6000)][int]$TimeoutSeconds = 6000
+    )
+    $stateArgs = @{
+        ResourceGroupName = $ResourceGroupName; DeploymentName = $DeploymentName
+        Tags = $Tags; RequiredResources = $RequiredResources; ImplicitVmId = $ImplicitVmId; TimeoutSeconds = $TimeoutSeconds
+    }
+    $before = Wait-LabDeploymentState @stateArgs
+    if ($before.Complete) {
+        if ($before.DeploymentState -in 'Failed', 'Canceled', 'Cancelled') {
+            Write-Warning 'Earlier deployment record is unsuccessful, but all required current resource and execution states are verified successful.'
+        }
+        return
+    }
+    # Submit once. A transport failure can mean ARM accepted the mutation.
+    $submissionFailed = $false
+    $submissionState = ''
+    try {
+        $submission = & $Deploy
+        if ($null -ne $submission -and $submission.PSObject.Properties['ProvisioningState']) {
+            $submissionState = [string]$submission.ProvisioningState
+        }
+    } catch {
+        $submissionFailed = $true
+        Write-Warning 'Deployment submission reported an error; verifying final state without replaying the submission.'
+    }
+    $after = Wait-LabDeploymentState @stateArgs
+    if ($submissionState -in 'Failed', 'Canceled', 'Cancelled') { throw 'Deployment did not complete successfully; the submitted operation failed or was cancelled.' }
+    if (-not $after.Complete -or $after.DeploymentState -ne 'Succeeded') {
+        throw "Deployment did not complete successfully. Required final state was not verified; deployment state: $($after.DeploymentState)."
+    }
+    if ($submissionFailed) { Write-Warning 'Deployment submission reported an error; ARM deployment and all required final states are now verified successful. No submission was replayed.' }
 }
 
 function Assert-LabResourceGroup {
@@ -269,21 +460,19 @@ function Assert-LabResourceGroup {
     # An RG's metadata location need not match its resources' deployment region.
     $resources = @(Invoke-LabAzureOperation { Get-AzResource -ResourceGroupName $Name -ErrorAction Stop } 'Inspect resource ownership')
     $existingTags = $group[0].Tags
-    $hasOwnershipTag = $existingTags -and @($Tags.Keys | Where-Object { $existingTags.ContainsKey($_) }).Count -gt 0
+    $hasOwnershipTag = $existingTags -and @($existingTags.Keys | Where-Object { $_ -iin $Tags.Keys }).Count -gt 0
     $isEmptyClaim = $ClaimEmpty -and $resources.Count -eq 0 -and -not $hasOwnershipTag
     if (-not $isEmptyClaim) {
-        foreach ($key in $Tags.Keys) {
-            if (-not $existingTags -or $existingTags[$key] -ne $Tags[$key]) { throw 'Resource group ownership/configuration collision; refusing adoption.' }
-        }
+        $mismatch = @(Get-LabTagMismatch $existingTags $Tags)
+        if ($mismatch.Count) { throw "Resource group ownership/configuration collision; refusing adoption. Tag checks: $($mismatch -join ', ')." }
     }
     foreach ($resource in $resources) {
-        $hasResourceOwnershipTag = $resource.Tags -and @($Tags.Keys | Where-Object { $resource.Tags.ContainsKey($_) }).Count -gt 0
+        $hasResourceOwnershipTag = $resource.Tags -and @($resource.Tags.Keys | Where-Object { $_ -iin $Tags.Keys }).Count -gt 0
         if ($ImplicitVmId -and $resource.ResourceType -eq 'Microsoft.Compute/disks' -and -not $hasResourceOwnershipTag) {
             $owningVm = @($resources | Where-Object ResourceId -EQ $ImplicitVmId)
             if ($owningVm.Count -ne 1) { throw 'Implicit disk has no matching owned VM.' }
-            foreach ($key in $Tags.Keys) {
-                if (-not $owningVm[0].Tags -or $owningVm[0].Tags[$key] -ne $Tags[$key]) { throw 'Implicit disk VM ownership mismatch.' }
-            }
+            $mismatch = @(Get-LabTagMismatch $owningVm[0].Tags $Tags)
+            if ($mismatch.Count) { throw "Implicit disk VM ownership mismatch. Tag checks: $($mismatch -join ', ')." }
             $disk = Invoke-LabArmRequest -Path "$($resource.ResourceId)?api-version=2024-03-02"
             if (-not $disk.ContainsKey('managedBy') -or $disk.managedBy -ne $ImplicitVmId) { throw 'Implicit disk is not attached to its expected owned VM.' }
             $null = Invoke-LabAzureOperation {
@@ -291,8 +480,11 @@ function Assert-LabResourceGroup {
             } 'Tag verified implicit VM disk'
             continue
         }
-        foreach ($key in $Tags.Keys) {
-            if (-not $resource.Tags -or $resource.Tags[$key] -ne $Tags[$key]) { throw 'Existing resource ownership/configuration collision.' }
+        $mismatch = @(Get-LabTagMismatch $resource.Tags $Tags)
+        if ($mismatch.Count) {
+            $resourceType = if ($resource.PSObject.Properties['ResourceType']) { $resource.ResourceType } else { 'unavailable' }
+            $resourceId = if ($resource.PSObject.Properties['ResourceId']) { $resource.ResourceId } else { 'unavailable' }
+            throw "Existing resource ownership/configuration collision. Resource type: $resourceType; resource ID: $resourceId. Tag checks: $($mismatch -join ', ')."
         }
     }
     if ($isEmptyClaim) {
@@ -349,14 +541,16 @@ function Invoke-LabArmRequest {
         [ValidateSet('GET', 'POST', 'PUT', 'DELETE')][string]$Method = 'GET',
         [Parameter(Mandatory)][string]$Path,
         [ValidateRange(1, 3600)][int]$TimeoutSeconds = 900,
-        [ValidateRange(1, 600)][int]$MaxRequests = 120
+        [ValidateRange(1, 600)][int]$MaxRequests = 120,
+        [switch]$ReadState
     )
+    if ($ReadState -and $Method -ne 'GET') { throw 'State inspection only supports GET.' }
     $pathToPoll = ConvertTo-LabArmPath $Path
     $subscriptionPrefix = ($pathToPoll.Split('?')[0] -split '/')[2]
     $timer = [Diagnostics.Stopwatch]::StartNew()
     for ($attempt = 0; $attempt -lt $MaxRequests; $attempt++) {
         if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw 'ARM operation timed out; inspect status before rerunning.' }
-        $response = Invoke-LabAzureOperation { Invoke-AzRestMethod -Method $Method -Path $pathToPoll -ErrorAction Stop } 'ARM request'
+        $response = Invoke-LabAzureOperation { Invoke-AzRestMethod -Method $Method -Path $pathToPoll -ErrorAction Stop } 'ARM request' -RetryRead:($Method -eq 'GET')
         $status = [int]$response.StatusCode
         Write-Host ("[lab:arm] $Method " + (ConvertTo-LabDiagnosticText ($pathToPoll.Split('?')[0])) + "; HTTP $status; attempt=$($attempt + 1)")
         if ($status -notin 200, 201, 202, 204, 429, 503) { throw "ARM HTTP $status; no success fallback." }
@@ -366,6 +560,11 @@ function Invoke-LabArmRequest {
             catch { throw 'Invalid JSON from ARM.' }
         }
         $objectBody = $body -is [System.Collections.IDictionary]
+        if ($ReadState -and $status -eq 200) {
+            if (-not $objectBody -or -not $body.ContainsKey('properties') -or
+                $body.properties -isnot [System.Collections.IDictionary]) { throw 'Invalid ARM resource state response.' }
+            return $body
+        }
         $operationStatus = if ($objectBody -and $body.ContainsKey('status')) { $body['status'] } else { '' }
         $resourceState = if ($objectBody -and $body.ContainsKey('properties') -and $body.properties -and $body.properties.ContainsKey('provisioningState')) {
             $body.properties['provisioningState']

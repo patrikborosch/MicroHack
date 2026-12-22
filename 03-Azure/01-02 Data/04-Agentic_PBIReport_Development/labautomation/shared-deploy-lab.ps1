@@ -42,16 +42,17 @@ $fingerprint = Get-LabFingerprint @{ settings = $settings; administrator = $admi
 $existing = @(Invoke-LabAzureOperation { Get-AzResourceGroup -ErrorAction Stop } 'Read shared resource group' |
     Where-Object ResourceGroupName -EQ $resourceGroup)
 if ($existing.Count) {
-    if ($existing[0].Tags['LabConfig'] -ne $fingerprint) { throw 'Shared configuration or roster changed; inspect existing resources before migration.' }
-    $region = $existing[0].Tags['LabRegion']
+    if (@(Get-LabTagMismatch $existing[0].Tags @{ LabConfig = $fingerprint }).Count) { throw 'Shared configuration or roster changed; inspect existing resources before migration.' }
+    $region = Get-LabTagValue $existing[0].Tags 'LabRegion'
     if ($region -notin $runtime.Regions) { throw 'Existing shared region is not in the supplied preferred regions.' }
     $image = $settings.Image.Clone()
-    $image.version = $existing[0].Tags['LabImageVersion']
+    $image.version = Get-LabTagValue $existing[0].Tags 'LabImageVersion'
 } else {
     $selection = Get-LabRegionImage $SubscriptionId $runtime.Regions $settings
     $region = $selection.Region
     $image = $selection.Image
 }
+if ($image.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Shared deployment did not retain an exact image version.' }
 $tags = @{
     LabEvent = $settings.EventId; LabOwner = 'shared'; LabComponent = 'shared'
     LabConfig = $fingerprint; LabRegion = $region; LabImageVersion = $image.version
@@ -62,44 +63,50 @@ $allCapacities = @(Invoke-LabAzureOperation { Get-AzResource -ResourceType 'Micr
 if (@($allCapacities | Where-Object { $_.Name -eq $capacityName -and $_.ResourceGroupName -ne $resourceGroup }).Count -gt 0) {
     throw 'The lab capacity name already exists outside its owned resource group; refusing adoption.'
 }
-Write-Host "[lab] Shared template: shared.bicep; deployment=apbi-shared; region=$region; imageVersion=$($image.version); participants=$($users.Count)"
-try {
-    $deployment = Invoke-LabAzureOperation {
-        New-AzResourceGroupDeployment -Name 'apbi-shared' -ResourceGroupName $resourceGroup `
-            -TemplateFile (Join-Path $PSScriptRoot 'shared.bicep') -TemplateParameterObject @{
-                location = $region; capacityName = $capacityName; suffix = $suffix
-                capacityAdministrators = $capacityAdministrators; tags = $tags
-                participantSubnets = @(
-                    for ($i = 0; $i -lt $users.Count; $i++) {
-                        $block = $i + 1
-                        @{
-                            name = 'participant-' + (Get-MhhStableHash -Value @($users[$i]) -Length 12)
-                            prefix = "10.90.$([int][Math]::Floor($block / 4)).$(($block % 4) * 64)/26"
-                        }
-                    }
-                )
-                bastionScaleUnits = $settings.BastionScaleUnits
-            } -Mode Incremental -ErrorAction Stop -Verbose:$false -Debug:$false
-    } 'Shared F16 ARM deployment'
-} catch {
-    Write-LabDeploymentDiagnostics $resourceGroup 'apbi-shared'
-    throw
+$participantSubnets = @(
+    for ($i = 0; $i -lt $users.Count; $i++) {
+        $block = $i + 1
+        @{
+            name = 'participant-' + (Get-MhhStableHash -Value @($users[$i]) -Length 12)
+            prefix = "10.90.$([int][Math]::Floor($block / 4)).$(($block % 4) * 64)/26"
+        }
+    }
+)
+$prefix = "/subscriptions/$SubscriptionId/resourceGroups/$resourceGroup/providers"
+$required = @(
+    @{ Id = "$prefix/Microsoft.Fabric/capacities/$capacityName"; ApiVersion = '2023-11-01'; Kind = 'Capacity' },
+    @{ Id = "$prefix/Microsoft.Network/virtualNetworks/vnet-$suffix"; ApiVersion = '2024-05-01'; Kind = 'VirtualNetwork'; SubnetNames = @('AzureBastionSubnet') + @($participantSubnets.name) }
+)
+foreach ($resource in @(
+    @{ Type = 'publicIPAddresses'; Name = "egress-$suffix" },
+    @{ Type = 'natGateways'; Name = "nat-$suffix" },
+    @{ Type = 'publicIPAddresses'; Name = "bastion-ip-$suffix" },
+    @{ Type = 'bastionHosts'; Name = "bastion-$suffix" }
+)) {
+    $required += @{ Id = "$prefix/Microsoft.Network/$($resource.Type)/$($resource.Name)"; ApiVersion = '2024-05-01'; Kind = 'Resource' }
 }
-if ($deployment.ProvisioningState -ne 'Succeeded') {
-    Write-LabDeploymentDiagnostics $resourceGroup 'apbi-shared'
-    throw 'Shared F16 ARM deployment did not complete successfully.'
+Invoke-LabConvergentDeployment -ResourceGroupName $resourceGroup -DeploymentName 'apbi-shared' `
+    -Tags $tags -RequiredResources $required -TimeoutSeconds 900 -Deploy {
+    Write-Host "[lab] Shared template: shared.bicep; deployment=apbi-shared; region=$region; imageVersion=$($image.version); participants=$($users.Count)"
+    try {
+        $deployment = Invoke-LabAzureOperation {
+            New-AzResourceGroupDeployment -Name 'apbi-shared' -ResourceGroupName $resourceGroup `
+                -TemplateFile (Join-Path $PSScriptRoot 'shared.bicep') -TemplateParameterObject @{
+                    location = $region; capacityName = $capacityName; suffix = $suffix
+                    capacityAdministrators = $capacityAdministrators; tags = $tags
+                    participantSubnets = $participantSubnets
+                    bastionScaleUnits = $settings.BastionScaleUnits
+                } -Mode Incremental -ErrorAction Stop -Verbose:$false -Debug:$false
+        } 'Shared F16 ARM deployment'
+        if ($deployment.ProvisioningState -ne 'Succeeded') {
+            Write-LabDeploymentDiagnostics $resourceGroup 'apbi-shared'
+        }
+        $deployment
+    } catch {
+        Write-LabDeploymentDiagnostics $resourceGroup 'apbi-shared'
+        throw
+    }
 }
-$active = $false
-$deadline = [DateTimeOffset]::UtcNow.AddMinutes(5)
-for ($attempt = 0; $attempt -lt 60; $attempt++) {
-    $remaining = [int][Math]::Floor(($deadline - [DateTimeOffset]::UtcNow).TotalSeconds)
-    if ($remaining -lt 1) { break }
-    $detail = Invoke-LabArmRequest -Path "/subscriptions/$SubscriptionId/resourceGroups/$resourceGroup/providers/Microsoft.Fabric/capacities/$($capacityName)?api-version=2023-11-01" -TimeoutSeconds $remaining
-    if ($detail.properties.state -eq 'Active') { $active = $true; break }
-    if ($detail.properties.state -in 'Paused', 'Suspended', 'Deleted') { throw 'Shared capacity is not active; inspect its state before retrying.' }
-    Start-Sleep -Seconds ([Math]::Min(5, $remaining))
-}
-if (-not $active) { throw 'Shared capacity did not become Active within five minutes; participant fan-out must not start.' }
 Write-Warning 'Infrastructure provisioned only. Organizers must verify Fabric assignment permissions, ItemCreation policy coverage, licenses and both host journeys before participant admission.'
 Write-Warning "All $($users.Count) assigned participants are configured as administrators of ${capacityName}, alongside the deployment principal. They can change shared capacity settings and disrupt other participants; this is not a least-privilege capacity Contributor grant. Workspace creation tenant settings, licensing and live Fabric assignment still require verification."
 @{ HackboxCredential = @{ name = 'Shared capacity'; value = $capacityName; note = "F16 in $resourceGroup. You are a capacity administrator; do not change shared capacity settings during the exercise. Create your workspace with Copilot in Challenge 1." } }

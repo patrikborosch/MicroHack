@@ -2,84 +2,70 @@
 
 [Home](../README.md) | [Previous](../challenge-01/solution-01.md) | [Next](../challenge-03/solution-03.md)
 
-## Preconditions and capability gate
+## Coach brief - start with consistent answers
 
-Finish Challenge 1, including its second execution and completed generation.
-Have Copilot resolve all eight schema-enabled Delta URLs from actual metadata:
-`https://onelake.dfs.fabric.microsoft.com/{workspaceId}/{lakehouseId}/Tables/dbo/{physicalTable}`.
-Never use an invented GUID or bind a partly loaded generation.
+Read [the participant challenge](../../challenges/challenge-02.md). Do not open
+with "create a semantic model" or hand over DAX. Let the learner investigate where
+reusable relationships and business definitions should live; name and explain the
+semantic model, Direct Lake and DAX after that discovery.
 
-The current [Create Semantic Model API](https://learn.microsoft.com/en-us/rest/api/fabric/semanticmodel/items/create-semantic-model)
-supports an explicit `creationPayload.oneLakeTables` array. Use the actual eight
-URLs with `displayName: sm_<scenario>` at
-`POST /v1/workspaces/{workspaceId}/semanticModels`. Contributor rights, source
-access and a valid authoring license are separate prerequisites.
-This is an explicit model creation, not a default model.
+| Ask the participant | Listen for / next coaching move |
+| --- | --- |
+| What would go wrong if two reports defined this figure differently? | A reason for shared definitions, not merely another artifact. Ask where those definitions could be reused. |
+| Which six figures matter to management, and what does each mean? | Definitions from the selected brief before formulas. Ask them to work one figure through with a small example. |
+| What does one row mean on each side of this relationship? | Fact grain, unique dimension keys and filters that do not multiply amounts; no unjustified fact-to-fact join. |
+| Does adding January and February balances answer the same question as adding transactions? | Stocks versus flows and an explicit as-of date. Ask which period the displayed value represents. |
+| Can this filter meaningfully apply to every figure? | Awareness of nonconformed scope and a blank/status rather than a misleading total. Ask for a counterexample. |
+| How could we know this deployed calculation is right without trusting its own formula? | An independent manifest control or hand-worked case compared with actual query results. |
 
-Wait for terminal completion, record its actual model ID privately, then
-`POST /v1/workspaces/{workspaceId}/semanticModels/{id}/getDefinition?format=TMSL`.
-Decode the returned InlineBase64 `model.bim` and `definition.pbism` parts locally.
-Inspect every partition (`directLake`, entity source, `dbo`, intended generation)
-and the service-generated `AzureStorage.DataLake` shared expression.
-If the API or exported shape is unsupported, stop and record the actual response.
-Do not silently substitute SQL Direct Lake, Import or an empty model.
+If stuck, ask them to research reusable business definitions in Fabric/Power BI
+with Copilot. Next ask for a relationship sketch and one worked figure. Only then,
+if needed, explain one relationship or calculation; have them derive and check
+another themselves. For experienced participants, ask for a selection that would
+break a plausible but incorrect calculation.
+
+## Prepare the model with the participant
+
+Approve Challenge 1, including its second load and complete reconciliation.
+Ask "Which tables will your shared definitions use, and how will you confirm
+they are the correct ones?" Have the participant resolve the actual workspace,
+Lakehouse and complete set of tables rather than rely on names or guessed bindings.
+Do not require a folder, table suffix or completion marker specific to one loader.
+
+After the learner discovers the semantic model, ask how it can use the existing
+Lakehouse data without an unnecessary copy. Discuss Direct Lake and have Copilot
+help them verify the supported approach in the event environment. Confirm source
+access and authoring entitlement before writes. Escalate missing capabilities
+rather than quietly changing the agreed design or accepting an empty model.
 
 ## Author and review the model
 
-The coach implementation uses **model.bim/TMSL**, a supported reviewable equivalent
-to TMDL, so enrichment can preserve the real service-generated source binding
-without inventing a TMDL serializer. This is an explicit source-format deviation
-from the initial TMDL proposal, not a change to the Direct Lake teaching objective.
-Do not include both `model.bim` and `definition/**/*.tmdl` in one item definition.
+Ask the participant to sketch the relationships and define their selected business
+figures before Copilot implements them. Review the proposed changes together:
+unique dimension keys, appropriate filter direction, understandable names,
+descriptions, hidden technical fields and suitable date, CHF and percentage formats.
 
-From this walkthrough directory, after inspecting the script:
+Ask "How will a report author find the right field and understand its meaning?"
+Check that dates are unique and contiguous, month labels sort correctly and the
+model preserves the source types. Have the participant explain the stock/flow,
+blank, leap-year and filter-scope behavior of their calculations.
 
-```powershell
-python .\enrich-model.py --scenario banking `
-  --seed-model C:\LabWork\private\seed-model.bim `
-  --manifest C:\LabWork\datasets\manifest.json `
-  --generation $DatasetHash --output C:\LabWork\private\banking.SemanticModel
-```
-
-Use `insurance` for the other path. The script refuses overwrite, unknown
-generation/source tables, Import/SQL source and missing relationship columns.
-It preserves partition/source expressions while creating logical table names,
-single-direction star relationships, descriptions, hidden raw units and date
-metadata. [Business DAX source](business_measures.py) drives all measures.
-Review its stock/flow, blank, leap-year, filter-scope and complete-month behavior.
-
-The source guard validates **each referenced expression**, accepting only the
-reviewed direct `AzureStorage.DataLake(url, [HierarchicalNavigation = true])`
-or a single `let Source = ... in Source` form with the same actual workspace/
-Lakehouse GUID URI. Mixed, unused, SQL or differently shaped expressions stop
-explicitly for review. This bounded allowlist is not a general M parser and does
-not prove live identity, credentials or compatibility with every service export.
-
-Use the tested modeling tool/TOM or service validation to parse the complete model
-before acceptance. The local transformation tests are **not a DAX engine or TOM
-parser**. Verify that Date is unique/contiguous, marked as the date key, month
-sorts correctly and source numeric/boolean/date types survived export.
+Keep a reviewable model definition and inspect changes before deployment. Have
+Copilot validate it using supported tools, but distinguish source validation from
+proof that deployed calculations execute and return the right results.
 
 ## Deploy, query and reconcile
 
-Use [the payload helper](../prepare-definition.py) to encode the two model parts.
-It performs no HTTP calls. For `updateDefinition`, send only its `definition`
-member, not the create envelope with `displayName`. Review the complete payload
-and update the **same resolved model ID** after approval. Repeated blind POST
-creation is not idempotency.
+Have the participant review Copilot's plan and target before approving deployment.
+Confirm the completed model connects to their intended Lakehouse tables. On retry,
+resolve and inspect the existing model before updating it rather than creating
+another item blindly.
 
-Verify SSO/effective source permissions and frame/refresh using the tested toolchain.
-OneLake Direct Lake and SQL-endpoint Direct Lake have different sources, security
-and fallback behavior. Do not use on-premises `BindToGateway` for an arbitrary
-cloud connection. If fixed-identity binding is required, stop for a reviewed
-identity/permission design; never embed an OAuth token in M.
-
-Execute [banking](banking-reconcile.dax) or
-[insurance](insurance-reconcile.dax) query blocks against the deployed model.
-For the Power BI ExecuteQueries API, submit **one EVALUATE block per request**,
-using the Power BI audience, valid model Build/read rights and the required
-tenant setting; a Fabric token alone is not proof of query access.
-Use XMLA/modeling MCP only if explicitly supported and preflighted for the host.
+Ask "What evidence shows this model can actually read its source and answer a
+question?" Require successful deployed queries and any necessary refresh or framing
+checks through the supported toolchain. An accepted deployment alone is not proof.
+For access or connection problems, involve the organizer rather than inventing a
+connection or changing permissions without approval.
 
 Compare exact counts and raw cents with the independent CSV controls in the
 manifest. Compare CHF after independent two-decimal rounding. Include all years,
@@ -90,11 +76,31 @@ Require explicit blanks/reasons for unsupported scope and zero denominators.
 
 ## Troubleshooting and evidence
 
-Wrong table/entity: inspect the completed generation and the actual exported
-partition; do not strip the generation suffix. Access errors: distinguish model
-Build rights, source read rights, connection identity and license. Wrong totals:
-check date selection and grain before changing DAX.
+For an unexpected table or value, ask the learner to trace the actual source
+binding, row meaning, date selection and filter scope before changing a formula.
+For access errors, distinguish model query rights, source access, connection
+identity and license. Let the participant explain what the evidence rules out.
 
 Keep the complete model source/diff, dataset hash, query text/results, identity
-context and refresh outcome privately. No live query, connection or refresh has
-been run by this walkthrough's source author. AC-05 is **NOT VALIDATED**.
+context and refresh outcome privately. Reconcile existing event-test evidence
+against AC-05; this text revision supplies no new live query or refresh result.
+
+## Human checkpoint - approve progression to Challenge 3
+
+Ask "What have you created between the tables and the report, what is it called,
+and why?" Have the participant explain its Lakehouse connection, relationship
+sketch and at least six business figures in their own words. Do not make recalling
+DAX syntax the test.
+
+Ask them to demonstrate deployed checks for 2024/2025, one and several months,
+February/leap-year behavior, no-data selections, no previous-year comparator and
+unsupported filters. Compare exact counts and independently rounded CHF amounts.
+Check the chosen brief's rules: banking stocks use the selected declared month-end,
+not summed snapshots; insurance ratios require aligned complete months and scope.
+Zero/invalid denominators must not produce reassuring but false zeros.
+
+Approve when the reusable model, reviewable source, explanations and independent
+results agree. If a number is wrong, ask "Which assumption about grain, date or
+filter scope would you inspect first?" Let the participant investigate with
+Copilot before showing a reference formula. Record approval privately and direct
+them to Challenge 3 only after the issue is resolved.

@@ -1,76 +1,92 @@
 # Walkthrough 3 - Brief the management team
 
-[Home](../README.md) | [Previous](../challenge-02/solution-02.md) | [Cleanup](../../resources/cleanup.md)
+[Home](../README.md) | [Previous](../challenge-02/solution-02.md) | [Next](../challenge-04/solution-04.md)
+
+## Coach brief - challenge the story, not the decoration
+
+Read [the participant challenge](../../challenges/challenge-03.md). Ask the learner
+to propose the story and page sketch before revealing any generated report.
+There is no prescribed layout to copy; assess the report against the business
+and design briefs.
+
+| Ask the participant | Listen for / next coaching move |
+| --- | --- |
+| What decision should management make after seeing each page? | A purpose for overview and detail, grounded in the brief rather than visual variety. |
+| Why is this visual a clearer answer than an alternative? | Deliberate comparison, trend or headline choices with readable labels and units. |
+| What could a manager misunderstand even if every number is correct? | As-of dates, stock/flow, filter scope and synthetic-data limitations. |
+| What happens when you change the year, select a product and reset? | Actual deployed interaction behavior and visible selections, not just a source validator result. |
+| Which checked result supports this insight? | A reproducible number and selection, with no causal or real-world claims from synthetic patterns. |
+| What did your revision make easier to understand or decide? | One meaningful, verified before/after improvement rather than only a cosmetic change. |
+
+If stuck, ask them to read one page as a first-time manager and identify one
+unanswered question. Next invite Copilot to critique that question's presentation.
+Only if further help is needed, discuss one visual or interaction together, then
+ask the learner to choose and justify the change. Do not redesign both pages
+for them or give them ready-made insights.
 
 ## Build actual visuals
 
 Read both the selected business brief and
 [design brief](../../resources/report-design-brief.md). Review the deployed model's
-exact names. The deterministic [coach generator](build-report.py) creates two
-populated pages with real model-bound cards, trends, comparisons, detail matrix,
-slicers, scope/as-of values and synthetic labels. It does not create an empty report
-or use hardcoded business numbers. It refuses to overwrite an existing revision.
+exact field and measure names with the participant. Ask which business question
+each visual answers and how it uses the verified semantic model. Expect two
+populated pages with meaningful comparisons, trends, detail and selections,
+not empty placeholders or hardcoded business numbers.
 
-```powershell
-python .\build-report.py --scenario banking --output C:\LabWork\report-review-v1
-powerbi-report-author validate C:\LabWork\report-review-v1\banking.Report
-```
+Ask how the reader will recognize units, as-of dates, unsupported selections
+and synthetic data. Keep business calculations in the model rather than creating
+competing definitions in visuals.
 
-Use `insurance` for the equivalent path. Without `--model-id`, this is local
-`byPath` source expecting a sibling `banking.SemanticModel`/`insurance.SemanticModel`
-from Challenge 2. Add a PBIP wrapper with the tested Desktop tool if needed.
-The generated [banking](examples/banking/banking.Report/definition.pbir) and
-[insurance](examples/insurance/insurance.Report/definition.pbir) PBIR examples are
-also retained for direct source review. Copy an example into a short exercise
-path before editing. Long Windows checkout paths may require the `\\?\` absolute
-path prefix for generation and `git -c core.longpaths=true` for Git operations;
-do not modify shared checkout settings to work around this.
-
-No fake environment IDs are committed. The initial visible **page filter is 2025**;
-clear/change that filter in the filter pane before using the Year slicer for 2024.
-Explain this state to participants; a Year slicer cannot override a page filter.
-
-Inspect the JSON/diff and visual bindings. Run the tested authoring CLI after
-every logical batch. Current local checks used authoring CLI 0.1.1 and the explicit
-schema URIs in the generator. This is not a promise that every future Desktop build
-accepts/renders those schemas identically.
+Have Copilot help preserve and validate the reviewable PBIR definition before
+deployment. Review proposed changes and visual bindings together. Source validation
+does not prove that the report renders correctly or displays the right values.
 
 ## Bind and deploy the reviewed definition
 
-Resolve the actual returned semantic model ID from Challenge 2. Prepare a service
-copy with [prepare-definition.py](../prepare-definition.py) using `--kind Report`,
-the `.Report` directory, `--display-name` and `--model-id`. The helper replaces
-`byPath` with only `byConnection.connectionString = semanticmodelid=<actual-id>`
-in the transport payload, leaving local source unchanged.
+Ask "How will you prove this report uses your verified model from Challenge 2?"
+Resolve the actual model and intended workspace, review Copilot's deployment plan
+and obtain approval before writes. Confirm the deployed report's actual binding,
+not only its display name.
 
-After review, use
-`POST /v1/workspaces/{workspaceId}/reports` with the full definition to create,
-or `POST /v1/workspaces/{workspaceId}/reports/{reportId}/updateDefinition` with
-only the definition member to update the resolved existing report. Honor bounded
-LRO/Retry-After handling. Preserve ID-based retry state privately; ambiguous
-same-name items are an error, not permission to create another report.
+On retry, inspect and reuse the intended existing report rather than creating
+duplicates. Stop on ambiguous targets. Wait for deployment to complete and
+investigate errors; an accepted request is not a working report.
 
 ## Render, test and iterate
 
-Open the deployed report in Power BI. For a supported Desktop preview, use
-`powerbi-desktop status`, select the correct PID, then reload/screenshot serially.
-The author's local bridge reported **not_connected**; no rendering evidence exists.
-Service rendering against the actual model is still mandatory.
+Open the deployed report in Power BI and ask the participant to demonstrate it
+against the actual model. A local preview or source check alone is not enough.
+Ask "Which selections would expose a misleading result?"
 
 Check titles, no error visuals, readable CHF/%/as-of values, complete-month
 insurance behavior, default and reset filters, and totals against Challenge 2.
 Select channel/claim-type/risk bars and confirm only intended scope is affected.
+Initially show 2025 as requested by the design brief, then test switching to 2024
+and resetting selections. If a year selection produces unexpected blanks, ask
+which page, report or visual filters might conflict with it.
 The model must also guard unsupported ad-hoc contexts. A schema validator cannot
 prove interactions or numbers; do not declare AC-06 passed from its output.
 
 Ask Copilot for a concrete revision: for example, clarify that a bank channel chart
 shows activity rather than portfolio, or make the insurance partial-period warning
-visible. Generate a new revision folder, inspect the diff, validate, redeploy,
+visible. Save a separate reviewable revision, inspect the changes, validate, redeploy,
 render and compare. Save redacted before/after screenshots privately.
 
-## Coach completion discussion
+## Human checkpoint - approve progression to Challenge 4
 
-Have the learner explain stock versus flow, filter scope, independent controls
-and one agent mistake. Compare two synthetic insights with their caveats.
-Retain source and query evidence, then follow [cleanup](../../resources/cleanup.md).
-No rendered report, live binding or successful filter interaction is asserted here.
+Act as management and ask for a short demonstration of both deployed pages.
+Ask "Which two insights should I take away, what supports them, and what should I
+not conclude?" Expect one important limitation as well as two verified findings.
+Ask them to change a selection and show that the result matches Challenge 2.
+
+Review the actual semantic-model binding, both populated pages, accessible design,
+CHF/%/date/status labels, visible synthetic notice and intended scope of filters.
+Ask what changed after their first review and compare private before/after evidence.
+Keep calculations in the shared model and retain reviewable PBIR source.
+
+Approve based on working behavior and the learner's explanation, not a prescribed
+layout or technical vocabulary. For a gap, ask a focused
+question and let them investigate, revise, redeploy and demonstrate again.
+Record approval privately, then direct them to Challenge 4. Do not send them to
+cleanup or delete the solution: the next challenge needs it for comparison.
+This editorial update adds no live binding, rendering or interaction evidence.

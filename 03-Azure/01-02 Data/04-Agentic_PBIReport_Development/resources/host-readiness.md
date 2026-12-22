@@ -1,71 +1,68 @@
 # Participant VM and Copilot readiness
 
-Complete this checklist on the **prepared VM before Challenge 1**. You verify the
-environment; the organizer installs/pins tools, prepares both host configurations,
+Before Challenge 1, **connect to your prepared VM**, then complete the checks
+below inside that VM. You verify the environment; the organizer installs/pins
+tools, prepares the supported Copilot host configurations,
 checks licensing/permissions and pilots the journey beforehand. Do not repair
 missing packages, change tenant settings or update the event image yourself.
 
 ## Check your files and tools
 
-- Use **Start MicroHack CLI** or **Start MicroHack VSCode** on the desktop.
-  The shortcut prepares your Windows profile from the VM's frozen local snapshot,
-  then opens `C:\MicroHack\student`. First login also attempts this setup.
-  Both scenario
-  CSV folders, `manifest.json`, `dictionary.md` and generator scripts must be under
-  `datasets`; business/design briefs are under `briefs` on the VM. The platform's
-  Student download instead keeps supporting briefs under `resources`.
 - Connect to your private VM through the Azure portal's **Connect > Bastion**
   page using the VM credentials provided by the lab platform. A public VM IP or
   personal RDP source-range registration is not required.
+- Once you are on the VM, choose **VS Code with GitHub Copilot**, **GitHub Copilot
+  CLI** or the **GitHub Copilot App**. Open `C:\MicroHack\student` as your exercise
+  folder in the chosen application, or start Copilot CLI from that folder.
+  Both scenario CSV folders, `manifest.json`, `dictionary.md` and generator scripts
+  must be under `datasets`; business/design briefs are under `briefs` on the VM.
+  The platform's Student download instead keeps supporting briefs under `resources`.
 - From that exercise folder, run `python datasets\generate-data.py --validate`.
   This reads and verifies both scenarios without changing files. Stop and ask the
   coach if files are absent or validation fails; do not regenerate over bad inputs.
-- Check the supplied Git, Python, Node, Azure CLI, Copilot, VS Code and
-  PowerShell 7 and `powerbi-report-author` commands against the organizer's
-  provisioning record at `C:\MicroHack\host\packages\packages.lock.json`.
-  Report a missing tool or version mismatch rather than installing `latest`.
 
-## Sign in and verify your chosen host
+## Open your Copilot tool and get ready
 
-- **Copilot CLI (primary):** sign in as yourself, choose the approved available
-  model, check your permitted usage budget, and inspect active authoring skills
-  and CLI tools. Confirm that both `fabric-skills` and `powerbi-authoring` plugins
-  are enabled and that `spark-cli`, `semantic-model-authoring` and
-  `powerbi-report-cli` are discoverable.
-  If the coach asks you to run `C:\MicroHack\initialize-user.ps1`, review it first;
-  it registers the frozen local bundles, merges Fabric Core MCP configuration and
-  installs/verifies the local VSIX files in your profile. It never fetches a newer
-  release. Existing unrelated settings are preserved; conflicts stop explicitly.
-- **VS Code Agent (alternative):** open the exercise folder, sign in, select Agent
-  mode and the approved model, and inspect project skills and authoring commands.
-  CLI plugin installation alone does not configure VS Code.
-- **Fabric Core MCP is required before Challenge 1, in either host.**
-  Find the `fabric-core` server at
-  `https://api.fabric.microsoft.com/v1/mcp/core`, approve the normal host trust/
-  connection prompts, sign in with your assigned lab Entra identity and execute
-  a read-only workspace-list tool call. An empty permitted workspace list is
-  acceptable; workspace creation still belongs in Challenge 1.
-  Merely seeing a configured server is not a successful connection.
-- GitHub/Copilot sign-in and Fabric MCP sign-in are separate. A personal GitHub
-  account can use the assigned lab identity for Fabric if its Copilot entitlement
-  is approved. Changing GitHub accounts within the same Windows profile does not
-  reinstall skills; a different Windows account receives its own configuration.
-  Azure CLI sign-in does not authenticate the MCP connection.
-- Authenticate to Fabric/Power BI CLI/REST tools separately where required.
-  Never share or print tokens. Opening the portal or acquiring a Fabric token does
-  not prove Power BI query entitlement; ask the coach about authentication errors.
-  CLI/REST authoring complements Core MCP; it does not waive the MCP readiness gate.
-- If native MCP sign-in fails (including Windows `ENTRA_CONFIG`/broker errors),
-  stop and involve the coach. Do not copy tokens into JSON, share caches or disable
-  authentication checks. A successful configuration initializer does not mean
-  Fabric authentication passed, and the alternative host needs its own pilot.
+On the VM desktop, use the shortcut for the tool you would like to work with:
 
-## Confirm scope with the coach
+- **VS Code:** work with Copilot alongside your exercise files. Select **Agent**
+  mode in Copilot Chat.
+- **GitHub Copilot CLI:** work with Copilot through a conversation in a terminal.
+- **GitHub Copilot App:** work with Copilot in a dedicated desktop application.
 
-Confirm your supplied capacity ID, workspace alias, workspace-creation and
-capacity-assignment permissions, and enabled authoring entitlement. **F16 alone
-does not supply a Power BI authoring license.** Shared deployment grants your
-assigned lab identity capacity Admin. Do not change shared capacity settings or
+On this portal branch, **Start MicroHack CLI** and **Start MicroHack VSCode**
+prepare your Windows profile from the VM's frozen local snapshot before opening
+the exercise folder. First login also attempts that preparation. App installation,
+its shortcut and its own readiness checks remain planned, not implemented by this
+branch sync. If the chosen tool or shortcut is absent, ask your coach; do not
+install or repair the setup yourself.
+
+You only need to choose one. Sign in with your approved GitHub account, select a
+model recommended by your coach, and make sure your conversation is working with
+`C:\MicroHack\student`.
+
+Ask GitHub Copilot to check whether the Fabric skills needed for this lab are
+available in your chosen tool and explain what they enable it to do. If the check
+passes, you are ready for the next step; there is no additional initialization
+script to run. If skills are missing or cannot be verified, ask your coach for
+help rather than changing the setup yourself.
+
+When prompted to connect to Fabric or Power BI, sign in with your assigned lab
+identity. Never paste passwords or access tokens into a conversation. Ask your
+coach for help if sign-in or access does not work.
+
+The prepared CLI and VS Code configurations include Fabric Core MCP. Ask Copilot
+to confirm its connection with a read-only workspace-list operation before
+Challenge 1; an empty permitted list is acceptable. Seeing a configured server or
+signing into Azure CLI does not prove the MCP connection works. GitHub/Copilot,
+Fabric MCP and any authoring tools may require separate sign-ins. Stop and involve
+your coach if any required connection or skill cannot be verified.
+
+Confirm your supplied capacity, workspace-creation and assignment permissions,
+and authoring entitlement. **F16 alone does not supply a Power BI authoring
+license.** This portal branch retains its existing shared deployment policy granting
+your assigned lab identity capacity Admin. This is broader than workspace assignment
+and can affect other participants. Do not change shared capacity settings or
 permissions, or create a capacity, identity or license.
 
 Read the [banking](banking-business-brief.md) or
