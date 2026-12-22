@@ -12,7 +12,7 @@ Record which revision, environment and checks that testing covered before assign
 individual PASS results. An absent evidence reference means evidence still needs
 to be recorded or reconciled, not that testing never happened.
 
-**Current scope:** merge fork `main` at
+**Previous branch-sync scope:** merge fork `main` at
 `c8c8a92acf514455164404f5b2756826e26a51fd` into the portal's fixed source branch,
 `patrikborosch-agentic-power-bi-microhack`, retaining its eight unique commits.
 The reviewed content commit `3451b4bc22fea690cbb4f19a93cd0266db491ebc` and deployment
@@ -25,6 +25,17 @@ The user explicitly confirmed retaining the portal branch's existing participant
 capacity-Admin setup and reconciling documentation/warnings only. Existing frozen
 package/profile setup, activation-group exception and immutable source pins are
 preserved; no new VM, policy or portal setup is implemented by this merge.
+
+**Current scope (2026-12-22): restore the original Markdown navigation labels.**
+The branch sync above is now remotely confirmed at
+`384c668cceff0bb2a8bc8aaffb9210edfd7adb2f`; its pre-commit notes remain historical.
+The user withdrew the custom-label/native-approval integration request and accepted
+the current behavior. Restore `Home`, `Previous` where applicable, and `Next` in
+the top paragraph of all four challenges; retain all lower `Continue to Challenge`
+and debrief links exactly as previously published. This is a Markdown-only label
+correction, not a portal action binding. Header visibility after import and native
+approval behavior remain unverified. Commit/push confirmation is pending in this
+pre-commit record; no portal import, submission or approval is performed here.
 
 ## Review after every change or activity
 
@@ -76,6 +87,8 @@ enforcement with participant capacity-admin privileges before admission.
 
 | Date | Change / activity | Affected gates | Follow-up |
 | --- | --- | --- | --- |
+| 2026-12-22 | User-directed scope change: restored the original top `Home`/`Previous`/`Next` Markdown labels on Challenges 1-4, leaving lower Continue and debrief links and all other challenge text unchanged. Custom descriptive labels bound to native approval are no longer requested. | AC-01, AC-12, AC-14 | Verify source headers and unchanged bodies, then commit and normally push only these four pages and this checklist to the configured portal branch. Do not claim import visibility or native approval integration. Fork main is intentionally not synchronized in this narrow pass. |
+| 2026-12-22 | Investigated the earlier upper-left and bottom native approval navigation request. Organizer preview on FE/BE `1.11.0+2fd4cf9` supplied no participant action binding; public legacy code was not treated as evidence for the current application. No submission, approval or portal import performed. | AC-01, AC-12, AC-14 | Earlier implementation blocker superseded by the user's narrower Markdown-only restoration request above. Portal rendering and native-action semantics remain unverified; no invented routes or reserved syntax added. |
 | 2026-12-22 | Portal source was identified as fixed to `patrikborosch-agentic-power-bi-microhack`, not fork `main` or the rerun-fixes branch. Merging fork main `c8c8a92acf514455164404f5b2756826e26a51fd` into former portal head `998331174aecdea2e3b537db4c55b1cd1cb06b2f` in an isolated worktree. Retained existing redacted diagnostics, native secure parameters, frozen setup and temporary activation defaults alongside retry/idempotency fixes and all four reviewed challenges. User explicitly confirmed retaining participant capacity Admin; reconciled documentation accordingly. | AC-01, AC-07, AC-08, AC-09, AC-10, AC-11, AC-14 | Target push and resulting merge SHA await remote confirmation in this pre-commit record. User refreshes the existing import only after verified push. No portal refresh, provisioning, source-pin update or live readiness result claimed. |
 | 2026-12-22 | Integrated exactly 16 selected reviewed Markdown files into the repository for the user-led portal trial; added the missing fourth coach-walkthrough link in the root README. Review source copies, deployment scripts, datasets, source pins and all setup remain unchanged. Commit and normal fork push requested; remote confirmation PENDING in this pre-commit record. | AC-01, AC-03, AC-05, AC-06, AC-09, AC-11, AC-12, AC-13, AC-14 | Confirm the pushed revision separately, then inspect actual participant/coach portal sessions after the organizer restarts/imports. Portal links, four-challenge packaging, audience filtering, VM content/setup and policy compatibility remain pending; no runtime PASS added. |
 | 2026-12-21 | README now describes permission-based workspace creation, half-day delivery and four challenges; old source/release section removed. | AC-01, AC-08, AC-12 | Review remaining preview wording and notebook-specific overview diagram for consistency; do not infer current readiness from old labels. |

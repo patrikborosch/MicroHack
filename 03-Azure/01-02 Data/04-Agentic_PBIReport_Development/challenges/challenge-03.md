@@ -1,6 +1,6 @@
 # Challenge 3 - Brief the management team
 
-[Home](README.md) | [Previous](challenge-02.md) | [Continue to Challenge 4](challenge-04.md)
+[Home](README.md) | [Previous](challenge-02.md) | [Next](challenge-04.md)
 
 ## Goal
 

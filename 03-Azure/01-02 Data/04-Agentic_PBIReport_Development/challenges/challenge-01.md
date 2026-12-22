@@ -1,6 +1,6 @@
 # Challenge 1 - From CSV to a trusted Lakehouse
 
-[Home](README.md) | [Continue to Challenge 2](challenge-02.md)
+[Home](README.md) | [Next](challenge-02.md)
 
 ## Goal
 

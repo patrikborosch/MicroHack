@@ -1,6 +1,6 @@
 # Challenge 4 - From exploration to specification
 
-[Home](README.md) | [Previous](challenge-03.md) | [Continue to the debrief](finish.md)
+[Home](README.md) | [Previous](challenge-03.md) | [Next](finish.md)
 
 ## Goal
 

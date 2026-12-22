@@ -1,6 +1,6 @@
 # Challenge 2 - Engineer the business model
 
-[Home](README.md) | [Previous](challenge-01.md) | [Continue to Challenge 3](challenge-03.md)
+[Home](README.md) | [Previous](challenge-01.md) | [Next](challenge-03.md)
 
 ## Goal
 
