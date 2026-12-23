@@ -107,6 +107,47 @@ function Get-LabLatestPackages {
     }
 }
 
+function Get-LabVSCodeExtensionSelection {
+    param([string]$CodeRoot, $CodeTool, [object[]]$StandaloneExtensions, [string]$VsixRoot)
+    if ($CodeTool.version -notmatch '^\d+\.\d+\.\d+$' -or $CodeTool.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
+        throw 'Selected VS Code has no exact version/archive checksum.'
+    }
+    $command = Get-Content -LiteralPath (Join-Path $CodeRoot 'bin\code.cmd') -Raw
+    $routes = [regex]::Matches($command, '(?m)^"%~dp0\.\.\\Code\.exe" +"%~dp0\.\.\\(?<app>(?:[a-fA-F0-9]{7,40}\\)?resources\\app)\\out\\cli\.js" +%\*\s*$')
+    if ($routes.Count -ne 1) { throw 'Unsupported or ambiguous VS Code CLI resource layout.' }
+    $appRoot = [IO.Path]::GetFullPath((Join-Path $CodeRoot $routes[0].Groups['app'].Value))
+    $application = Get-Content -LiteralPath (Join-Path $appRoot 'package.json') -Raw | ConvertFrom-Json
+    if ($application.version -cne $CodeTool.version) { throw 'VS Code resource version differs from the frozen archive selection.' }
+    $required = @('GitHub.copilot', 'GitHub.copilot-chat')
+    $bundled = @()
+    foreach ($directory in Get-ChildItem -LiteralPath (Join-Path $appRoot 'extensions') -Directory) {
+        $packagePath = Join-Path $directory.FullName 'package.json'
+        if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) { continue }
+        $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json
+        $id = "$($package.publisher).$($package.name)"
+        if ($id -in $required) {
+            if ($package.version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid bundled VS Code extension version: $id." }
+            $bundled += [pscustomobject][ordered]@{ id=$id; version=$package.version; source='builtin'; path=$directory.FullName }
+        }
+    }
+    $selected = @()
+    foreach ($id in $required) {
+        $matches = @($bundled | Where-Object id -EQ $id)
+        if ($matches.Count -gt 1) { throw "Ambiguous bundled VS Code extension: $id." }
+        if ($matches.Count -eq 1) { $selected += $matches[0]; continue }
+        $fallback = @($StandaloneExtensions | Where-Object id -EQ $id)
+        if ($fallback.Count -ne 1 -or $fallback[0].version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "No unique frozen standalone VSIX selection for $id."
+        }
+        $selected += [pscustomobject][ordered]@{
+            id=$id; version=$fallback[0].version; source='vsix'; path=(Join-Path $VsixRoot "$id.vsix")
+        }
+    }
+    [pscustomobject][ordered]@{
+        version=$CodeTool.version; archiveSha256=$CodeTool.sha256; appRoot=$appRoot; extensions=@($selected)
+    }
+}
+
 function Save-LabPackageAsset {
     param($Asset, [string]$Destination)
     $uri = [uri]$Asset.uri

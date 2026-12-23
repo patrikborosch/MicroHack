@@ -30,6 +30,23 @@ try {
     $warning = Invoke-LabProfileCommand $nativeShell @('-NoProfile','-Command',"[Console]::Error.WriteLine('synthetic benign warning'); exit 0")
     Assert-True ($warning -match 'synthetic benign warning') 'Successful native stderr is captured without a false deployment failure in Windows PowerShell'
     Assert-Throws { Invoke-LabProfileCommand $nativeShell @('-NoProfile','-Command','exit 7') } 'Lab setup command failed'
+    $diagnostic = "$scratch\private-logs\native-failure.log"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(
+        "[Console]::WriteLine('synthetic install stdout'); [Console]::Error.WriteLine('synthetic VSIX cause'); exit 37"))
+    $nativeFailure = ''
+    try { Invoke-LabProfileCommand $nativeShell @('-NoProfile','-EncodedCommand',$encoded) -DiagnosticPath $diagnostic | Out-Null }
+    catch { $nativeFailure = $_.Exception.Message }
+    Assert-True ($nativeFailure -match 'exit 37' -and $nativeFailure.Contains($diagnostic) -and
+        $nativeFailure -notmatch 'synthetic VSIX cause') 'Native failure reports exit and private log location without echoing captured output'
+    $captured = Get-Content -LiteralPath $diagnostic -Raw
+    Assert-True ($captured -match 'Exit code: 37' -and $captured -match 'synthetic install stdout' -and
+        $captured -match 'synthetic VSIX cause') 'Opt-in failed-command diagnostic retains both actual native output streams'
+    $null = Invoke-LabProfileCommand $nativeShell @('-NoProfile','-Command','exit 0') -DiagnosticPath "$scratch\success.log"
+    Assert-True (-not (Test-Path "$scratch\success.log")) 'Successful commands do not persist native output'
+    [IO.File]::WriteAllText("$scratch\blocked-log-directory", 'fixture')
+    Assert-Throws {
+        Invoke-LabProfileCommand $nativeShell @('-NoProfile','-EncodedCommand',$encoded) -DiagnosticPath "$scratch\blocked-log-directory\failure.log"
+    } 'exit 37.*Private diagnostic logging also failed'
     $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
     $lockPath = Join-Path $scratch 'package-lock.json'
     $lockFixture = @'
@@ -228,6 +245,43 @@ global.fetch = async function(url) {
         Assert-True (@($selected.extensions | Where-Object version -NE '1.5.0').Count -eq 0) 'VSIX selection rejects prerelease and non-Windows platform versions'
         Assert-True ($selected.report.version -eq '1.3.0') 'Report CLI follows stable tag, not beta'
     }
+    $componentRoot = "$scratch\code-components"
+    $codeTool = [pscustomobject]@{version='1.151.1';sha256=('a'*64)}
+    $fallbacks = @(
+        [pscustomobject]@{id='GitHub.copilot';version='1.2.3'}
+        [pscustomobject]@{id='GitHub.copilot-chat';version='0.48.1'}
+    )
+    New-Item -ItemType Directory -Path "$componentRoot\bin", "$componentRoot\resources\app\extensions" -Force | Out-Null
+    Set-Content "$componentRoot\bin\code.cmd" '"%~dp0..\Code.exe" "%~dp0..\resources\app\out\cli.js" %*'
+    Write-LabUserJson "$componentRoot\resources\app\package.json" @{version=$codeTool.version}
+    $classic = Get-LabVSCodeExtensionSelection $componentRoot $codeTool $fallbacks "$scratch\vsix"
+    Assert-True (@($classic.extensions | Where-Object source -NE 'vsix').Count -eq 0) 'Classic VS Code without bundled Copilot components retains both exact standalone VSIX selections'
+    Write-LabUserJson "$componentRoot\5333c1dd67\resources\app\package.json" @{version=$codeTool.version}
+    $chatPackage = "$componentRoot\5333c1dd67\resources\app\extensions\copilot\package.json"
+    Write-LabUserJson $chatPackage @{publisher='GitHub';name='copilot-chat';version='0.79.0'}
+    Set-Content "$componentRoot\bin\code.cmd" '"%~dp0..\Code.exe" "%~dp0..\5333c1dd67\resources\app\out\cli.js" %*'
+    $mixed = Get-LabVSCodeExtensionSelection $componentRoot $codeTool $fallbacks "$scratch\vsix"
+    Assert-True ($mixed.extensions[0].source -eq 'vsix' -and $mixed.extensions[0].version -eq '1.2.3' -and
+        $mixed.extensions[1].source -eq 'builtin' -and $mixed.extensions[1].version -eq '0.79.0' -and
+        $mixed.archiveSha256 -eq $codeTool.sha256 -and $mixed.extensions[1].path -like '*\extensions\copilot') 'Exact versioned Code route selects bundled Chat0.79 over stale VSIX0.48 independently of standalone Copilot and directory name'
+    Write-LabUserJson "$componentRoot\5333c1dd67\resources\app\extensions\second\package.json" @{publisher='GitHub';name='copilot';version='9.0.0'}
+    $both = Get-LabVSCodeExtensionSelection $componentRoot $codeTool $fallbacks "$scratch\vsix"
+    Assert-True (@($both.extensions | Where-Object source -EQ 'builtin').Count -eq 2) 'Each Copilot identity is selected independently when both ship in the exact Code archive'
+    Write-LabUserJson "$componentRoot\5333c1dd67\resources\app\extensions\duplicate\package.json" @{publisher='github';name='Copilot-Chat';version='0.79.0'}
+    Assert-Throws { Get-LabVSCodeExtensionSelection $componentRoot $codeTool $fallbacks "$scratch\vsix" } 'Ambiguous bundled'
+    Remove-Item -LiteralPath "$componentRoot\5333c1dd67\resources\app\extensions\duplicate" -Recurse -Force
+    Write-LabUserJson $chatPackage @{publisher='GitHub';name='copilot-chat';version='unknown'}
+    Assert-Throws { Get-LabVSCodeExtensionSelection $componentRoot $codeTool $fallbacks "$scratch\vsix" } 'Invalid bundled'
+    Write-LabUserJson $chatPackage @{publisher='GitHub';name='copilot-chat';version='0.79.0'}
+    $codeTool.version = '1.0.0'
+    Assert-Throws { Get-LabVSCodeExtensionSelection $componentRoot $codeTool $fallbacks "$scratch\vsix" } 'resource version differs'
+    $codeTool.version = '1.151.1'
+    Set-Content "$componentRoot\bin\code.cmd" '"%~dp0..\Code.exe" "%~dp0..\other\resources\app\out\cli.js" %*'
+    Assert-Throws { Get-LabVSCodeExtensionSelection $componentRoot $codeTool $fallbacks "$scratch\vsix" } 'Unsupported or ambiguous'
+    Add-Content "$componentRoot\bin\code.cmd" 'rem "%~dp0..\Code.exe" "%~dp0..\resources\app\out\cli.js" %*'
+    Assert-Throws { Get-LabVSCodeExtensionSelection $componentRoot $codeTool $fallbacks "$scratch\vsix" } 'Unsupported or ambiguous'
+    Set-Content "$componentRoot\bin\code.cmd" '"%~dp0..\Code.exe" "%~dp0..\resources\app\out\cli.js" %*'
+    Assert-Throws { Get-LabVSCodeExtensionSelection $componentRoot $codeTool @($fallbacks[0]) "$scratch\vsix" } 'No unique frozen'
     $script:resolutions = 0
     function Get-LabLatestPackages {
         $script:resolutions++
@@ -275,15 +329,16 @@ global.fetch = async function(url) {
     $bundles = @(@{name='fabric-skills';version='1.2.3'}, @{name='powerbi-authoring';version='1.2.3'})
     $manifest = @{
         marketplace=$snapshot; bundles=$bundles; files=@()
-        extensions=@(@{id='GitHub.copilot';version='1.2.3';path="$scratch\GitHub.copilot.vsix"})
+        extensions=@(@{id='GitHub.copilot';version='1.2.3';source='vsix';path="$scratch\GitHub.copilot.vsix"})
     }
     Write-LabUserJson "$root\host\host-manifest.json" $manifest
     $script:profiles = @{}
     $script:failExtension = $false
-    function Invoke-LabProfileCommand([string]$Executable, [string[]]$Arguments) {
+    function Invoke-LabProfileCommand([string]$Executable, [string[]]$Arguments, [string]$DiagnosticPath) {
         $profile = $env:COPILOT_HOME
-        if (-not $script:profiles.ContainsKey($profile)) { $script:profiles[$profile] = @{plugins=@();extensions=@();installs=0} }
+        if (-not $script:profiles.ContainsKey($profile)) { $script:profiles[$profile] = @{plugins=@();extensions=@();installs=0;codeCalls=0;vsixCalls=0;locations=@{}} }
         $state = $script:profiles[$profile]
+        if ($Executable -like '*\code.cmd') { $state.codeCalls++ }
         switch ($Arguments -join ' ') {
             'plugin list --json' { return ConvertTo-Json -InputObject @($state.plugins) -Depth 10 }
             'plugin install fabric-skills@fabric-collection' {
@@ -297,9 +352,20 @@ global.fetch = async function(url) {
             '--list-extensions --show-versions' { return $state.extensions -join "`n" }
             default {
                 if ($Arguments[0] -eq '--install-extension') {
+                    if ($DiagnosticPath -ne "$profile\logs\microhack-vscode-extension-install.log") {
+                        throw 'VSIX installation must opt in to a profile-private native failure log.'
+                    }
+                    if ('--do-not-include-pack-dependencies' -notin $Arguments) { throw 'Local VSIX installation must not fetch unpinned gallery dependencies.' }
+                    $state.vsixCalls++
                     if ($script:failExtension) { throw 'Synthetic VSIX failure' }
-                    $state.extensions += 'GitHub.copilot@1.2.3'
+                    $component = @($manifest.extensions | Where-Object path -EQ $Arguments[1])
+                    if ($component.Count -ne 1 -or $component[0].source -ne 'vsix') { throw 'Only the selected standalone VSIX may be installed.' }
+                    $state.extensions += "$($component[0].id)@$($component[0].version)"
                     return ''
+                }
+                if ($Arguments[0] -eq '--locate-extension') {
+                    if ($state.locations.ContainsKey($Arguments[1])) { return $state.locations[$Arguments[1]] }
+                    return ($manifest.extensions | Where-Object id -EQ $Arguments[1]).path
                 }
                 if (($Arguments[0..2] -join ' ') -eq 'plugin marketplace add' -and $Arguments[3] -eq $snapshot) {
                     $settings = Read-LabUserJson "$profile\settings.json"
@@ -330,6 +396,27 @@ global.fetch = async function(url) {
     Assert-True (-not $bob.mcpServers.PSObject.Properties['personal'] -and
         $bob.mcpServers.'fabric-core'.url -eq 'https://api.fabric.microsoft.com/v1/mcp/core') 'Second Windows profile gets configuration, never another profile content/credentials'
     $script:failExtension = $true
+    foreach ($mode in 'App', 'CLI') {
+        $profile = "$scratch\$mode-profile"
+        Invoke-LabUserInitialization $root $profile "$profile\Code\User" -HostMode $mode
+        $state = $script:profiles["$profile\.copilot"]
+        $hostStatus = Read-LabUserJson "$profile\.copilot\microhack-$($mode.ToLowerInvariant())-configured.json"
+        $core = Read-LabUserJson "$profile\.copilot\mcp-config.json"
+        Assert-True ($state.codeCalls -eq 0 -and $state.installs -eq 2 -and $core.mcpServers.'fabric-core'.type -eq 'http' -and
+            -not (Test-Path "$profile\Code\User\settings.json")) "$mode preparation retains shared frozen bundles/Core MCP without invoking or modifying the VS Code profile"
+        Assert-True ($hostStatus.configurationComplete -and $hostStatus.host -eq $mode -and
+            $hostStatus.fabricAuthentication -like 'NOT VERIFIED*' -and
+            -not (Test-Path "$profile\.copilot\microhack-configured.json")) "$mode scope cannot certify all-host or authentication readiness"
+        $state.plugins[0].enabled = $false
+        Assert-Throws { Invoke-LabUserInitialization $root $profile "$profile\Code\User" -HostMode $mode } 'Frozen plugin is missing or disabled'
+        Assert-True (-not (Test-Path "$profile\.copilot\microhack-$($mode.ToLowerInvariant())-configured.json")) "$mode failure invalidates its previous ready stamp instead of hiding a shared prerequisite failure"
+    }
+    Invoke-LabUserInitialization $root "$scratch\bob" "$scratch\bob\Code\User" -HostMode App
+    Assert-True (-not (Test-Path "$scratch\bob\.copilot\microhack-configured.json") -and
+        (Read-LabUserJson "$scratch\bob\.copilot\microhack-app-configured.json").configurationComplete) 'Partial preparation invalidates an older all-host stamp rather than carrying forward unchecked VS Code readiness'
+    $script:profiles["$scratch\alice\.copilot"].extensions = @()
+    Assert-Throws { Invoke-LabUserInitialization $root "$scratch\alice" "$scratch\alice\Code\User" -HostMode VSCode } 'Synthetic VSIX failure'
+    Assert-True (-not (Test-Path "$scratch\alice\.copilot\microhack-configured.json")) 'Failed VS Code recheck removes its previous all-host ready stamp'
     Assert-Throws { Invoke-LabUserInitialization $root "$scratch\retry" "$scratch\retry\Code\User" } 'Synthetic VSIX failure'
     Assert-True (-not (Test-Path "$scratch\retry\.copilot\microhack-configured.json")) 'Failed setup is not marked complete'
     $script:failExtension = $false
@@ -339,9 +426,57 @@ global.fetch = async function(url) {
     try {
         Assert-Throws { Invoke-LabUserInitialization $root "$scratch\alice" "$scratch\alice\Code\User" } 'Another profile initializer'
     } finally { $lockHandle.Dispose() }
+    $codeApp = "$root\tools\vscode\5333c1dd67\resources\app"
+    $builtinPackage = "$codeApp\extensions\copilot\package.json"
+    Write-LabUserJson "$codeApp\package.json" @{version='1.151.1'}
+    Write-LabUserJson $builtinPackage @{publisher='GitHub';name='copilot-chat';version='0.79.0'}
+    $manifest.vscode = [pscustomobject]@{version='1.151.1';archiveSha256=('a'*64);appRoot=$codeApp}
+    $standalone = $manifest.extensions[0]
+    $builtin = @{id='GitHub.copilot-chat';version='0.79.0';source='builtin';path="$codeApp\extensions\copilot"}
+    $manifest.extensions = @($standalone, $builtin)
+    Write-LabUserJson "$root\host\host-manifest.json" $manifest
+    Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User"
+    Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User"
+    $state = $script:profiles["$scratch\bundled\.copilot"]
+    Assert-True ($state.vsixCalls -eq 1 -and $state.extensions.Count -eq 1 -and
+        (Read-LabUserJson "$scratch\bundled\.copilot\microhack-configured.json").configurationComplete) 'Bundled Chat0.79 is verified at its exact system location, never downgraded/installed as VSIX or required in the User-only list; standalone Copilot still installs once'
+    $state.extensions += 'github.copilot-chat@0.79.0'
+    Assert-Throws { Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User" } 'User extension overrides'
+    Assert-True ($state.vsixCalls -eq 1 -and -not (Test-Path "$scratch\bundled\.copilot\microhack-configured.json")) 'Even an equal-version user override of a bundled component is rejected without removal or ready status'
+    $state.extensions = @('GitHub.copilot@9.0.0')
+    Assert-Throws { Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User" } 'conflicts with the frozen standalone'
+    $state.extensions = @('GitHub.copilot@1.2.3')
+    foreach ($location in @("$scratch\wrong-builtin", "$($builtin.path)`n$($builtin.path)", '')) {
+        $state.locations['github.copilot-chat'] = $location
+        Assert-Throws { Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User" } 'did not resolve'
+    }
+    $state.locations.Clear()
+    $manifest.vscode.appRoot = "$scratch\outside-code"
+    Write-LabUserJson "$root\host\host-manifest.json" $manifest
+    Assert-Throws { Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User" } 'provenance is outside'
+    $manifest.vscode.appRoot = $codeApp
+    $builtin.version = '0.48.1'
+    Write-LabUserJson "$root\host\host-manifest.json" $manifest
+    Assert-Throws { Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User" } 'identity/version differs'
+    $builtin.version = '0.79.0'
+    $builtin.path = "$scratch\outside-code"
+    Write-LabUserJson "$root\host\host-manifest.json" $manifest
+    Assert-Throws { Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User" } 'path is outside'
+    $builtin.path = "$codeApp\extensions\copilot"
+    $manifest.extensions = @($standalone, @{id='GitHub.copilot-chat';version='0.48.1';source='vsix';path="$scratch\GitHub.copilot-chat.vsix"})
+    Write-LabUserJson "$root\host\host-manifest.json" $manifest
+    Invoke-LabUserInitialization $root "$scratch\standalone" "$scratch\standalone\Code\User"
+    Assert-True ($script:profiles["$scratch\standalone\.copilot"].vsixCalls -eq 2 -and
+        (Read-LabUserJson "$scratch\standalone\.copilot\microhack-configured.json").configurationComplete) 'Older Code without either builtin still installs/verifies both exact local VSIX files'
+    $manifest.extensions = @($standalone, $builtin)
+    $manifest.files = @(@{path=$builtinPackage;sha256=(Get-FileHash $builtinPackage).Hash})
+    Write-LabUserJson "$root\host\host-manifest.json" $manifest
+    Write-LabUserJson $builtinPackage @{publisher='GitHub';name='copilot-chat';version='0.80.0'}
+    Assert-Throws { Invoke-LabUserInitialization $root "$scratch\bundled" "$scratch\bundled\Code\User" } 'Frozen lab content is missing or changed'
     $manifest.files = @(@{path="$scratch\missing-frozen-file";sha256=('a'*64)})
     Write-LabUserJson "$root\host\host-manifest.json" $manifest
     Assert-Throws { Invoke-LabUserInitialization $root "$scratch\alice" "$scratch\alice\Code\User" } 'Frozen lab content is missing or changed'
+    Assert-Throws { Invoke-LabUserInitialization $root "$scratch\App-profile" "$scratch\App-profile\Code\User" -HostMode App } 'Frozen lab content is missing or changed'
     Assert-True ($script:resolutions -eq 1 -and $env:COPILOT_AUTO_UPDATE -eq 'false') 'Profile setup never resolves latest or enables updates'
     & {
         $tool = [pscustomobject]@{name='copilot-app';format='msi';version='1.8.0';executable="$scratch\App\github.exe"}
@@ -426,14 +561,47 @@ global.fetch = async function(url) {
     $bootstrapAst = [Management.Automation.Language.Parser]::ParseFile("$lab\bootstrap.ps1", [ref]$tokens, [ref]$parseErrors)
     if ($parseErrors.Count) { throw $parseErrors[0] }
     & {
+        $root = "$scratch\bootstrap-components"
+        $codeRoot = "$root\tools\vscode"
+        New-Item -ItemType Directory -Path "$root\host\packages", "$codeRoot\bin" -Force | Out-Null
+        Set-Content "$codeRoot\bin\code.cmd" '"%~dp0..\Code.exe" "%~dp0..\5333c1dd67\resources\app\out\cli.js" %*'
+        Write-LabUserJson "$codeRoot\5333c1dd67\resources\app\package.json" @{version='1.151.1'}
+        Write-LabUserJson "$codeRoot\5333c1dd67\resources\app\extensions\copilot\package.json" @{publisher='GitHub';name='copilot-chat';version='0.79.0'}
+        $packages = [pscustomobject]@{
+            tools=@([pscustomobject]@{name='vscode';version='1.151.1';sha256=('a'*64)})
+            extensions=$fallbacks
+        }
+        $selectionBlock = [regex]::Match($bootstrapAst.Extent.Text, '(?ms)^    \$codeTools =.*?(?=^    \$reportRoot =)').Value
+        if (-not $selectionBlock) { throw 'Bootstrap component-selection execution block not found.' }
+        & ([scriptblock]::Create($selectionBlock))
+        $lockPath = "$root\host\packages\packages.lock.json"
+        $packages = Get-Content $lockPath -Raw | ConvertFrom-Json
+        Assert-True ($packages.vscode.extensions[1].source -eq 'builtin' -and
+            $packages.vscode.extensions[1].version -eq '0.79.0' -and $packages.extensions[1].version -eq '0.48.1') 'Actual bootstrap selection persists bundled provenance/version separately from the unchanged frozen fallback assets'
+        $hash = (Get-FileHash $lockPath).Hash
+        & ([scriptblock]::Create($selectionBlock))
+        Assert-True ((Get-FileHash $lockPath).Hash -eq $hash) 'Retry preserves the same persisted Code selection rather than resolving or adopting a different version'
+        $packages.vscode.extensions[1].version = '0.48.1'
+        Assert-Throws { & ([scriptblock]::Create($selectionBlock)) } 'Frozen VS Code component selection changed'
+        Assert-True ((Get-FileHash $lockPath).Hash -eq $hash) 'Mismatched persisted Code selection fails before overwriting the frozen lock'
+    }
+    & {
         $root = 'C:\MicroHack'
         $snapshot = "$root\host\snapshot"
         $reportRoot = "$root\tools\report"
-        $packages = [pscustomobject]@{tools=@(
+        $packages = [pscustomobject]@{vscode=@{appRoot="$root\tools\vscode\5333c1dd67\resources\app";extensions=@(
+            @{source='builtin';path="$root\tools\vscode\5333c1dd67\resources\app\extensions\copilot"}
+        )};tools=@(
             [pscustomobject]@{name='copilot';format='zip';executable='copilot.exe'}
             [pscustomobject]@{name='copilot-app';format='msi';executable='C:\Program Files\GitHub Copilot\github.exe'}
         )}
-        function Get-ChildItem { param($LiteralPath, [switch]$Recurse, [switch]$File, [switch]$Force) }
+        function Get-ChildItem {
+            param($LiteralPath, [switch]$Recurse, [switch]$File, [switch]$Force)
+            if ($LiteralPath -like '*\extensions\copilot' -and $Recurse -and $File -and $Force) {
+                [pscustomobject]@{FullName="$LiteralPath\package.json"}
+                [pscustomobject]@{FullName="$LiteralPath\dist\extension.js"}
+            }
+        }
         function Get-Item([string[]]$LiteralPath) { foreach ($path in $LiteralPath) { [pscustomobject]@{FullName=$path} } }
         function Get-FileHash { param($LiteralPath, $Algorithm) [pscustomobject]@{Hash=('a'*64)} }
         $assignment = $bootstrapAst.Find({
@@ -444,42 +612,71 @@ global.fetch = async function(url) {
         $inventory = @(& ([scriptblock]::Create($assignment.Right.Extent.Text)))
         Assert-True (@($inventory | Where-Object path -EQ 'C:\MicroHack\tools\copilot\copilot.exe').Count -eq 1 -and
             @($inventory | Where-Object path -EQ 'C:\Program Files\GitHub Copilot\github.exe').Count -eq 0) 'Normal App updates cannot invalidate frozen profile inventory; the CLI executable remains protected'
+        Assert-True (@($inventory | Where-Object path -EQ "$root\tools\vscode\5333c1dd67\resources\app\extensions\copilot\dist\extension.js").Count -eq 1 -and
+            @($inventory | Where-Object path -EQ "$root\tools\vscode\5333c1dd67\resources\app\package.json").Count -eq 1) 'Bootstrap seals bundled extension payloads and Code application metadata, not merely their reported versions'
     }
     & {
         $root = 'C:\MicroHack'
+        $desktop = "$scratch\desktop"
         $script:desktopShortcuts = @{}
+        $script:missingShortcut = $false
+        $script:corruptShortcut = $false
+        $script:missingIcon = $false
+        function Test-Path([string]$LiteralPath, [string]$PathType) {
+            if ($LiteralPath -in 'C:\MicroHack\tools\copilot\copilot.exe', 'C:\MicroHack\tools\vscode\Code.exe',
+                'C:\Program Files\GitHub Copilot\github.exe') { return -not $script:missingIcon }
+            return Microsoft.PowerShell.Management\Test-Path -LiteralPath $LiteralPath -PathType $PathType
+        }
         function New-Object([string]$ComObject) {
             if ($ComObject -ne 'WScript.Shell') { throw 'Unexpected shortcut COM object.' }
             $shell = [pscustomobject]@{}
             $shell | Add-Member -MemberType ScriptMethod -Name CreateShortcut -Value {
                 param($Path)
+                if ($script:desktopShortcuts.ContainsKey($Path) -and
+                    (Microsoft.PowerShell.Management\Test-Path -LiteralPath $Path)) { return $script:desktopShortcuts[$Path] }
                 $shortcut = [pscustomobject]@{Path=$Path;TargetPath='';Arguments='';WorkingDirectory='';IconLocation=''}
-                $shortcut | Add-Member -MemberType ScriptMethod -Name Save -Value { $script:desktopShortcuts[$this.Path] = $this }
+                $shortcut | Add-Member -MemberType ScriptMethod -Name Save -Value {
+                    $script:desktopShortcuts[$this.Path] = $this
+                    if ($script:corruptShortcut) { $this.IconLocation = 'wrong-icon,0' }
+                    if (-not $script:missingShortcut) { [IO.File]::WriteAllText($this.Path, 'synthetic shortcut') }
+                }
                 return $shortcut
             }
             return $shell
         }
-        $loop = $bootstrapAst.Find({
-            param($node)
-            $node -is [Management.Automation.Language.ForEachStatementAst] -and $node.Variable.VariablePath.UserPath -eq 'mode'
-        }, $true)
-        & ([scriptblock]::Create($loop.Extent.Text))
-        $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
+        New-LabDesktopShortcuts $root $desktop
         $appLink = $script:desktopShortcuts[(Join-Path $desktop 'GitHub Copilot.lnk')]
         Assert-True ($script:desktopShortcuts.Count -eq 3 -and $appLink.Arguments -match '-HostMode App$' -and
             $appLink.IconLocation -eq 'C:\Program Files\GitHub Copilot\github.exe,0' -and
             $appLink.WorkingDirectory -eq "$root\student") 'All three common desktop shortcuts are created, with an App icon and profile-aware exercise launcher'
         foreach ($mode in 'CLI', 'VSCode') {
             $link = $script:desktopShortcuts[(Join-Path $desktop "Start MicroHack $mode.lnk")]
+            $icon = if ($mode -eq 'CLI') { "$root\tools\copilot\copilot.exe,0" } else { "$root\tools\vscode\Code.exe,0" }
             Assert-True ($link.Arguments -eq "-NoProfile -NoExit -ExecutionPolicy Bypass -File C:\MicroHack\Start-MicroHack.ps1 -HostMode $mode" -and
-                $link.WorkingDirectory -eq "$root\student") "Existing $mode shortcut arguments and exercise directory remain unchanged"
+                $link.WorkingDirectory -eq "$root\student" -and $link.IconLocation -eq $icon) "Existing $mode launch behavior is retained with an explicit executable icon"
         }
+        $script:missingShortcut = $true
+        Assert-Throws { New-LabDesktopShortcuts $root "$scratch\missing-shortcut" } 'Desktop shortcut was not created'
+        $script:missingShortcut = $false
+        $script:corruptShortcut = $true
+        Assert-Throws { New-LabDesktopShortcuts $root "$scratch\corrupt-shortcut" } 'Desktop shortcut verification failed'
+        $script:corruptShortcut = $false
+        $script:missingIcon = $true
+        Assert-Throws { New-LabDesktopShortcuts $root "$scratch\missing-icon" } 'Desktop icon executable is missing'
+        $script:missingIcon = $false
         $assignment = $bootstrapAst.Find({
             param($node)
             $node -is [Management.Automation.Language.AssignmentStatementAst] -and
             $node.Left -is [Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'launcher'
         }, $true)
         $launcher = [scriptblock]::Create($assignment.Right.Expression.Value)
+        $initialize = $launcher.Ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'C:\MicroHack\initialize-user.ps1'
+        }, $true)
+        Assert-True ($initialize.CommandElements.Count -eq 3 -and
+            $initialize.CommandElements[1].ParameterName -eq 'HostMode' -and
+            $initialize.CommandElements[2].VariablePath.UserPath -eq 'HostMode') 'All desktop hosts forward their actual mode to prerequisite preparation before dispatch'
         $dispatch = $launcher.Ast.Find({ param($node) $node -is [Management.Automation.Language.IfStatementAst] }, $true)
         $HostMode = 'App'
         $script:appLaunchFails = $false

@@ -204,8 +204,9 @@ The original downloaded archive remains checksum-recorded in the package cache.
 - **Copilot CLI:** each Windows profile registers the local marketplace and both
   plugins, plus `fabric-core` in `%USERPROFILE%\.copilot\mcp-config.json`.
 - **VS Code Agent:** the full project skill/common/agent trees are staged under
-  `C:\MicroHack\student\.github`; local Copilot and Chat VSIX files are installed
-  in each interactive user's profile. `.vscode\mcp.json` configures Core separately.
+  `C:\MicroHack\student\.github`; each Copilot/Chat component uses its exact
+  bundled version from the selected VS Code archive, or the frozen local VSIX
+  if that identity is not bundled. `.vscode\mcp.json` configures Core separately.
 
 Both point to `https://api.fabric.microsoft.com/v1/mcp/core`. No static tokens,
 organizer credentials or shared authentication caches are installed. GitHub and
@@ -216,9 +217,26 @@ changed JSON atomically; conflicting marketplace/plugin/Core entries stop rather
 than silently replacing personal settings.
 
 Active Setup invokes `C:\MicroHack\initialize-user.ps1` on interactive login.
-The **Start MicroHack CLI/VSCode** desktop shortcuts also run it, then open the
-exercise folder. It only uses the frozen source and local VSIX files; it never
-checks for a newer release. Interrupted setup retries missing components without
+Without `-HostMode`, it retains full CLI and VS Code preparation. The three
+desktop shortcuts pass their selected host before opening the exercise folder.
+CLI and App preparation retain shared frozen plugins and Core MCP configuration,
+but do not install/check VS Code extensions or modify its user settings. VS Code
+and default `All` preparation still require exact frozen component versions and
+fail explicitly if installation or verification fails. Bootstrap reads the actual
+`bin\code.cmd` resource route, checks the application version, and identifies
+bundled components by publisher/name rather than folder name. The package lock's
+`vscode` record and host manifest record selected versions, source (`builtin` or
+`vsix`), paths and the Code archive checksum. Existing independently resolved VSIX
+assets remain frozen fallbacks, not instructions to downgrade vendor-built-ins.
+The inventory hashes bundled payloads and application metadata; retries reject a
+changed selection. Initialization checks bundled metadata and its exact native
+`--locate-extension` location, since `--list-extensions` lists User extensions only.
+User overrides, even at the same bundled version, and mismatched standalone user
+versions stop for coach review; nothing is automatically removed or downgraded.
+Missing standalone components still install from the exact local VSIX with
+extension-pack/dependency downloads suppressed. Both selected identities must
+verify before full readiness. It never checks for a newer release or substitutes
+an unpinned gallery dependency. Interrupted setup retries missing components without
 reinstalling successful bundles. A host-content hash inventory detects altered
 snapshots. CLI automatic updates are disabled at machine/session level, plugin
 updates in the user settings, and VS Code application/extension updates in each
@@ -234,7 +252,11 @@ management feature is disabled. See Microsoft's
 [Server Manager logon preference](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-servermanager#donotlaunchservermanager).
 
 Bootstrap creates three common desktop entry points: **Start MicroHack CLI**,
-**Start MicroHack VSCode**, and **GitHub Copilot** with the App's own icon. The
+**Start MicroHack VSCode**, and **GitHub Copilot**. Explicit icon resources are
+the CLI's `copilot.exe`, VS Code's `Code.exe`, and the App's `github.exe`. Bootstrap
+checks those files, saves each shortcut, then verifies its presence and persisted
+target, arguments, working directory and icon location before declaring success.
+This does not prove that Explorer renders each icon in an actual user session. The
 App entry replaces the machine MSI's same-named desktop link with the existing
 profile-aware lab launcher; the two existing CLI/VS Code entry points retain
 their arguments and exercise-folder behavior. All three prepare the participant's
@@ -242,6 +264,28 @@ own profile first. The App starts with `C:\MicroHack\student` as its working
 directory, but this does not register/import a folder into the GUI: use
 **Open local folder** in the App for that initial step. Sign in individually;
 configuration completion does not prove App authentication or Fabric access.
+CLI/App-only readiness is recorded in that profile's
+`.copilot\microhack-cli-configured.json` / `microhack-app-configured.json`,
+including its host name; it does not create or refresh the all-host
+`microhack-configured.json` stamp. Full preparation remains required for that
+stamp. After input verification and profile-lock acquisition, preparation removes
+its old scope and all-host stamps first. Partial or failed preparation therefore
+cannot leave those stamps claiming unchecked overall readiness.
+
+The pilot screenshot reports a local Chat VSIX install failure **before** the App
+is started, not an App binary compatibility result. The old runner discarded
+captured stdout/stderr and the native exit code. Failed local VSIX installs now
+report the exit code and save output privately to
+`%USERPROFILE%\.copilot\logs\microhack-vscode-extension-install.log`; the exception
+does not echo that output. Other commands do not opt in to output persistence.
+The subsequent user-provided native log confirms the cause: VS Code `1.151.1`
+already bundles Chat `0.79.0`, while the separately resolved Chat VSIX is `0.48.1`;
+Code rejects that downgrade even with `--force`. Read-only metadata inspection
+of the exact official archive (`5333c1dd678257d8b3d71cbd683e0923ad2d3d0d`,
+SHA256 `4e6ab3d7468ea9c0aeb743c81a38af44031605be9e410f62d6f830ed5e46d75a`)
+confirms Chat under `5333c1dd67\resources\app\extensions\copilot` and no bundled
+`GitHub.copilot` identity. The latter therefore retains its independent frozen
+standalone VSIX. No package version/pin is changed by this correction.
 
 The user's latest decision, **"Install the app. I don't have an issue if it
 updates."**, supersedes the earlier request to disable App updates. No App
@@ -265,6 +309,83 @@ This source change is for newly provisioned VMs. It does not update existing liv
 VMs: bootstrap/guest fingerprints intentionally reject changed configurations to
 preserve student work. Arrange an explicit clean rebuild for the next pilot; no
 live VM is upgraded or destroyed by authoring these files.
+
+### Pilot diagnostics before an in-place repair
+
+The original initializer and launcher are themselves in the frozen file inventory.
+Do not overwrite them, edit inventory hashes, remove the bootstrap marker or rerun
+bootstrap to apply this change to an active VM. Any in-place maintenance needs a
+separately reviewed and explicitly authorized procedure; none is executed here.
+
+If the failed PowerShell window is still open, first recover its retained native
+stderr without retrying any install. This only writes a private diagnostic log;
+it cannot recover stdout-only errors or records lost by closing that window:
+
+```powershell
+$rows = @($Error | Where-Object {
+    $_.FullyQualifiedErrorId -in 'NativeCommandError','NativeCommandErrorMessage' -and
+    $_.InvocationInfo -and $_.InvocationInfo.ScriptName -eq 'C:\MicroHack\initialize-user.ps1' -and
+    ([string]$_.InvocationInfo.MyCommand) -match '(^|\\)code\.cmd$'
+})
+if ($rows.Count) {
+    $log = Join-Path $env:USERPROFILE ('microhack-vscode-stderr-' + [guid]::NewGuid().ToString('N') + '.log')
+    $rows | ForEach-Object { $_.Exception.Message } | Out-File -LiteralPath $log -Encoding utf8
+    "PrivateLog=$log"
+} else { 'No retained matching native stderr; no setup changed.' }
+```
+
+The confirmed built-in conflict does **not** need another forced VSIX retry.
+Run these read-only inventory queries as the affected Windows user if additional
+evidence is needed. They do not install/uninstall extensions. The first list omits
+System built-ins; the location/metadata queries cover each identity independently.
+Keep resulting local paths private:
+
+```powershell
+$code = 'C:\MicroHack\tools\vscode\bin\code.cmd'
+$userExtensions = @(& $code --list-extensions --show-versions)
+if ($LASTEXITCODE -ne 0) { throw 'VS Code User-extension inventory failed.' }
+$userExtensions | Where-Object { $_ -match '^github\.copilot(-chat)?@' }
+foreach ($id in 'github.copilot', 'github.copilot-chat') {
+    $locations = @(& $code --locate-extension $id)
+    if ($LASTEXITCODE -ne 0) { throw "VS Code location query failed: $id." }
+    foreach ($location in $locations | Where-Object { $_.Trim() }) {
+        $package = Get-Content -LiteralPath (Join-Path $location.Trim() 'package.json') -Raw | ConvertFrom-Json
+        [pscustomobject]@{ Id="$($package.publisher).$($package.name)"; Version=$package.version; Location=$location }
+    }
+}
+```
+
+Direct replacement of the initializer/launcher is not an integrity-preserving
+active-VM repair. This source selection also requires new bootstrap-generated
+provenance/inventory records; changing the old manifest or fingerprints by hand
+would bypass the guard. If retaining the active VM is required, first approve a
+separately reviewed, versioned maintenance exception that leaves the original
+snapshot/guard and participant work intact and verifies exact cached Code/VSIX
+provenance before running any alternate launcher. No such maintenance package is
+implemented or approved here. Shortcut-only repair would not fix the VSIX cause.
+
+For missing-looking icons, this **read-only** check distinguishes absent links
+from their actual targets/artwork in the common and current user's known desktop
+folders, including redirected user desktops. It does not save links, run targets
+or change Explorer policies. Keep the resulting local paths/arguments private:
+
+```powershell
+$shell = New-Object -ComObject WScript.Shell
+$desktops = @([Environment]::GetFolderPath('CommonDesktopDirectory'),
+    [Environment]::GetFolderPath('Desktop')) | Where-Object { $_ } | Select-Object -Unique
+foreach ($desktop in $desktops) {
+    foreach ($name in 'Start MicroHack CLI.lnk', 'Start MicroHack VSCode.lnk', 'GitHub Copilot.lnk') {
+        $path = Join-Path $desktop $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $link = $shell.CreateShortcut($path)
+            $icon = [Environment]::ExpandEnvironmentVariables(($link.IconLocation -replace ',\s*-?\d+$', '').Trim('"'))
+            [pscustomobject]@{Path=$path; Present=$true; Attributes=(Get-Item -LiteralPath $path -Force).Attributes
+                Target=$link.TargetPath; Arguments=$link.Arguments; WorkingDirectory=$link.WorkingDirectory
+                Icon=$link.IconLocation; IconFileExists=([bool]$icon -and (Test-Path -LiteralPath $icon -PathType Leaf))}
+        } else { [pscustomobject]@{Path=$path; Present=$false} }
+    }
+}
+```
 
 Both scenarios are at `C:\MicroHack\student\datasets`; briefs are at
 `C:\MicroHack\student\briefs`. Open that exercise folder, not the source repository.

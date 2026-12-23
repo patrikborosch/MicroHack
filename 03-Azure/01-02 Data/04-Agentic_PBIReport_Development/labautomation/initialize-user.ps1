@@ -1,4 +1,4 @@
-param([string]$LabRoot = 'C:\MicroHack')
+param([string]$LabRoot = 'C:\MicroHack', [ValidateSet('All','CLI','VSCode','App')][string]$HostMode = 'All')
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -65,7 +65,7 @@ function Set-LabEditorSettings {
 }
 
 function Invoke-LabProfileCommand {
-    param([string]$Executable, [string[]]$Arguments)
+    param([string]$Executable, [string[]]$Arguments, [string]$DiagnosticPath = '')
     $null = Get-Command -Name $Executable -CommandType Application -ErrorAction Stop
     $preference = $ErrorActionPreference
     try {
@@ -74,12 +74,52 @@ function Invoke-LabProfileCommand {
         $output = & $Executable @Arguments 2>&1 | Out-String
         $exitCode = $LASTEXITCODE
     } finally { $ErrorActionPreference = $preference }
-    if ($null -eq $exitCode -or $exitCode -ne 0) { throw "Lab setup command failed: $([IO.Path]::GetFileName($Executable)) $($Arguments -join ' '). Inspect this command privately; setup was not marked complete." }
+    if ($null -eq $exitCode -or $exitCode -ne 0) {
+        $failure = "Lab setup command failed (exit $exitCode): $([IO.Path]::GetFileName($Executable)) $($Arguments -join ' '). Setup was not marked complete."
+        if ($DiagnosticPath) {
+            try {
+                [IO.Directory]::CreateDirectory((Split-Path -Parent $DiagnosticPath)) | Out-Null
+                [IO.File]::WriteAllText($DiagnosticPath, "Exit code: $exitCode`r`n$output", [Text.UTF8Encoding]::new($false))
+            } catch [IO.IOException], [UnauthorizedAccessException] {
+                throw "$failure Private diagnostic logging also failed: $($_.Exception.Message)"
+            }
+            throw "$failure Inspect captured output privately: $DiagnosticPath"
+        }
+        throw "$failure Inspect this command privately."
+    }
     return $output
 }
 
+function Assert-LabBundledVSCodeExtension {
+    param([string]$Root, $Snapshot, $Extension, [string]$Code)
+    $codeRoot = [IO.Path]::GetFullPath((Join-Path $Root 'tools\vscode')).TrimEnd('\')
+    $appRoot = [IO.Path]::GetFullPath($Snapshot.appRoot).TrimEnd('\')
+    if ($appRoot -notmatch ('^' + [regex]::Escape($codeRoot) + '\\(?:[a-fA-F0-9]{7,40}\\)?resources\\app$') -or
+        $Snapshot.archiveSha256 -notmatch '^[a-fA-F0-9]{64}$') {
+        throw 'Bundled extension provenance is outside the frozen VS Code archive.'
+    }
+    $path = [IO.Path]::GetFullPath($Extension.path).TrimEnd('\')
+    if ($path -notmatch ('^' + [regex]::Escape($appRoot) + '\\extensions\\[^\\]+$')) {
+        throw "Bundled extension path is outside the selected VS Code: $($Extension.id)."
+    }
+    $application = Get-Content -LiteralPath (Join-Path $appRoot 'package.json') -Raw | ConvertFrom-Json
+    $package = Get-Content -LiteralPath (Join-Path $path 'package.json') -Raw | ConvertFrom-Json
+    if ($application.version -cne $Snapshot.version -or "$($package.publisher).$($package.name)" -ne $Extension.id -or
+        $package.version -cne $Extension.version) {
+        throw "Bundled extension identity/version differs from the frozen selection: $($Extension.id)."
+    }
+    # --list-extensions lists User extensions, not bundled System extensions.
+    $locations = @((
+        Invoke-LabProfileCommand $Code @('--locate-extension', $Extension.id.ToLowerInvariant())
+    ) -split '\r?\n' | Where-Object { $_.Trim() })
+    if ($locations.Count -ne 1 -or
+        [IO.Path]::GetFullPath($locations[0].Trim()).TrimEnd('\') -ne $path) {
+        throw "VS Code did not resolve the selected bundled extension unambiguously: $($Extension.id)."
+    }
+}
+
 function Invoke-LabUserInitialization {
-    param([string]$Root, [string]$ProfileRoot, [string]$CodeUserRoot)
+    param([string]$Root, [string]$ProfileRoot, [string]$CodeUserRoot, [ValidateSet('All','CLI','VSCode','App')][string]$HostMode = 'All')
     $hostRoot = Join-Path $Root 'host'
     $manifestPath = Join-Path $hostRoot 'host-manifest.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
@@ -103,6 +143,14 @@ function Invoke-LabUserInitialization {
     $env:COPILOT_HOME = $target
     $env:COPILOT_AUTO_UPDATE = 'false'
     try {
+        $includeVSCode = $HostMode -in 'All', 'VSCode'
+        $statusName = if ($includeVSCode) { 'microhack-configured.json' } else { "microhack-$($HostMode.ToLowerInvariant())-configured.json" }
+        $statusPath = Join-Path $target $statusName
+        # A partial or failed preparation must not certify all-host readiness.
+        $previousStamps = @($statusPath, (Join-Path $target 'microhack-configured.json')) | Select-Object -Unique
+        foreach ($path in $previousStamps) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+        }
         $settingsPath = Join-Path $target 'settings.json'
         $settings = Read-LabUserJson $settingsPath
         $settings | Add-Member -NotePropertyName autoUpdate -NotePropertyValue $false -Force
@@ -121,7 +169,7 @@ function Invoke-LabUserInitialization {
         }
         Write-LabUserJson $settingsPath $settings
         Set-LabCoreMcp (Join-Path $target 'mcp-config.json') 'mcpServers'
-        Set-LabEditorSettings (Join-Path $CodeUserRoot 'settings.json')
+        if ($includeVSCode) { Set-LabEditorSettings (Join-Path $CodeUserRoot 'settings.json') }
         $copilot = Join-Path $Root 'tools\copilot\copilot.exe'
         $installed = Invoke-LabProfileCommand $copilot @('plugin', 'list', '--json') | ConvertFrom-Json
         $installed = @($installed)
@@ -150,17 +198,34 @@ function Invoke-LabUserInitialization {
                 throw "Frozen plugin is missing or disabled: $($bundle.name)."
             }
         }
-        $code = Join-Path $Root 'tools\vscode\bin\code.cmd'
-        $extensions = Invoke-LabProfileCommand $code @('--list-extensions', '--show-versions')
-        foreach ($extension in $manifest.extensions) {
-            if ("$($extension.id)@$($extension.version)" -notin @($extensions -split '\r?\n')) {
-                $null = Invoke-LabProfileCommand $code @('--install-extension', $extension.path, '--force', '--do-not-sync')
+        if ($includeVSCode) {
+            $code = Join-Path $Root 'tools\vscode\bin\code.cmd'
+            $extensions = Invoke-LabProfileCommand $code @('--list-extensions', '--show-versions')
+            foreach ($extension in $manifest.extensions) {
+                $installed = @($extensions -split '\r?\n' | Where-Object { $_ -match ('^' + [regex]::Escape($extension.id) + '@') })
+                if ($extension.source -eq 'builtin') {
+                    if ($installed.Count) { throw "User extension overrides the frozen bundled component: $($extension.id). Ask the coach to review; no extension was removed." }
+                    Assert-LabBundledVSCodeExtension $Root $manifest.vscode $extension $code
+                } elseif ($extension.source -eq 'vsix') {
+                    if ($installed.Count -gt 1 -or ($installed.Count -eq 1 -and $installed[0] -ine "$($extension.id)@$($extension.version)")) {
+                        throw "Existing VS Code extension conflicts with the frozen standalone version: $($extension.id). No downgrade was attempted."
+                    }
+                    if ($installed.Count -eq 1) { continue }
+                    $null = Invoke-LabProfileCommand $code @('--install-extension', $extension.path, '--force', '--do-not-sync', '--do-not-include-pack-dependencies') `
+                        -DiagnosticPath (Join-Path $target 'logs\microhack-vscode-extension-install.log')
+                } else { throw "Unsupported frozen VS Code extension source: $($extension.id)." }
             }
-        }
-        $extensions = Invoke-LabProfileCommand $code @('--list-extensions', '--show-versions')
-        foreach ($extension in $manifest.extensions) {
-            if ("$($extension.id)@$($extension.version)" -notin @($extensions -split '\r?\n')) {
-                throw "Frozen VS Code extension is missing: $($extension.id)."
+            $extensions = Invoke-LabProfileCommand $code @('--list-extensions', '--show-versions')
+            foreach ($extension in $manifest.extensions) {
+                $installed = @($extensions -split '\r?\n' | Where-Object { $_ -match ('^' + [regex]::Escape($extension.id) + '@') })
+                if ($extension.source -eq 'builtin') {
+                    if ($installed.Count) {
+                        throw "User extension overrides the frozen bundled component after preparation: $($extension.id)."
+                    }
+                    Assert-LabBundledVSCodeExtension $Root $manifest.vscode $extension $code
+                } elseif ($installed.Count -ne 1 -or $installed[0] -ine "$($extension.id)@$($extension.version)") {
+                    throw "Frozen VS Code extension is missing: $($extension.id)."
+                }
             }
         }
         $status = [pscustomobject]@{
@@ -168,8 +233,10 @@ function Invoke-LabUserInitialization {
             configurationComplete = $true
             fabricAuthentication = 'NOT VERIFIED: sign in as the lab Entra identity and list workspaces through fabric-core.'
         }
-        Write-LabUserJson (Join-Path $target 'microhack-configured.json') $status
-        Write-Host 'Frozen lab configuration ready. GitHub sign-in and Fabric Core MCP sign-in/tool-call verification are separate, interactive steps.'
+        if (-not $includeVSCode) { $status | Add-Member -NotePropertyName host -NotePropertyValue $HostMode }
+        Write-LabUserJson $statusPath $status
+        if ($includeVSCode) { Write-Host 'Frozen lab configuration ready. GitHub sign-in and Fabric Core MCP sign-in/tool-call verification are separate, interactive steps.' }
+        else { Write-Host "$HostMode profile configuration ready; VS Code extension preparation was not checked. GitHub and Fabric Core MCP sign-in/tool-call verification remain separate, interactive steps." }
     } finally {
         $env:COPILOT_HOME = $originalHome
         $setupLock.Dispose()
@@ -177,5 +244,5 @@ function Invoke-LabUserInitialization {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    Invoke-LabUserInitialization $LabRoot $env:USERPROFILE (Join-Path $env:APPDATA 'Code\User')
+    Invoke-LabUserInitialization $LabRoot $env:USERPROFILE (Join-Path $env:APPDATA 'Code\User') -HostMode $HostMode
 }

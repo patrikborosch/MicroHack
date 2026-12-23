@@ -133,6 +133,37 @@ function Set-LabServerManagerLogonPreference {
     }
 }
 
+function New-LabDesktopShortcuts {
+    param([string]$Root, [string]$Desktop = [Environment]::GetFolderPath('CommonDesktopDirectory'))
+    if (-not $Desktop) { throw 'Windows common desktop directory could not be resolved.' }
+    [IO.Directory]::CreateDirectory($Desktop) | Out-Null
+    $icons = @{
+        CLI = "$Root\tools\copilot\copilot.exe"
+        VSCode = "$Root\tools\vscode\Code.exe"
+        App = 'C:\Program Files\GitHub Copilot\github.exe'
+    }
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($mode in 'CLI', 'VSCode', 'App') {
+        if (-not (Test-Path -LiteralPath $icons[$mode] -PathType Leaf)) { throw "Desktop icon executable is missing for $mode." }
+        $name = if ($mode -eq 'App') { 'GitHub Copilot.lnk' } else { "Start MicroHack $mode.lnk" }
+        $path = Join-Path $Desktop $name
+        $target = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $arguments = "-NoProfile -NoExit -ExecutionPolicy Bypass -File C:\MicroHack\Start-MicroHack.ps1 -HostMode $mode"
+        $shortcut = $shell.CreateShortcut($path)
+        $shortcut.TargetPath = $target
+        $shortcut.Arguments = $arguments
+        $shortcut.WorkingDirectory = "$Root\student"
+        $shortcut.IconLocation = "$($icons[$mode]),0"
+        $shortcut.Save()
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Desktop shortcut was not created: $path" }
+        $saved = $shell.CreateShortcut($path)
+        if ($saved.TargetPath -ne $target -or $saved.Arguments -ne $arguments -or
+            $saved.WorkingDirectory -ne "$Root\student" -or $saved.IconLocation -ne "$($icons[$mode]),0") {
+            throw "Desktop shortcut verification failed: $path"
+        }
+    }
+}
+
 function Assert-LabAppSignature {
     param([string]$Path)
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
@@ -265,6 +296,15 @@ deleting participant VMs or pausing F16 does not remove these shared resources.
         }
         $pathEntries += Split-Path -Parent $executable
     }
+    $codeTools = @($packages.tools | Where-Object name -EQ 'vscode')
+    if ($codeTools.Count -ne 1) { throw 'Expected one frozen VS Code tool.' }
+    $selection = Get-LabVSCodeExtensionSelection "$root\tools\vscode" $codeTools[0] $packages.extensions "$root\host\extensions"
+    if ($packages.PSObject.Properties['vscode'] -and
+        ($packages.vscode | ConvertTo-Json -Depth 20 -Compress) -cne ($selection | ConvertTo-Json -Depth 20 -Compress)) {
+        throw 'Frozen VS Code component selection changed; preserve this snapshot and review the failed bootstrap.'
+    }
+    $packages | Add-Member -NotePropertyName vscode -NotePropertyValue $selection -Force
+    Write-LabPackageLock "$root\host\packages\packages.lock.json" $packages
     $reportRoot = "$root\tools\report"
     New-Item -ItemType Directory -Path $reportRoot -Force | Out-Null
     $env:Path = ($pathEntries -join ';') + ';' + $env:Path
@@ -293,7 +333,7 @@ deleting participant VMs or pausing F16 does not remove these shared resources.
     $launcher = @'
 param([ValidateSet('CLI','VSCode','App')][string]$HostMode = 'CLI')
 $ErrorActionPreference = 'Stop'
-& C:\MicroHack\initialize-user.ps1
+& C:\MicroHack\initialize-user.ps1 -HostMode $HostMode
 Set-Location -LiteralPath C:\MicroHack\student
 if ($HostMode -eq 'CLI') { & C:\MicroHack\tools\copilot\copilot.exe --no-auto-update }
 elseif ($HostMode -eq 'VSCode') { & C:\MicroHack\tools\vscode\bin\code.cmd C:\MicroHack\student }
@@ -304,26 +344,20 @@ else { Start-Process -FilePath 'C:\Program Files\GitHub Copilot\github.exe' -Wor
         Get-ChildItem -LiteralPath $snapshot -Recurse -File -Force
         Get-Item -LiteralPath "$root\initialize-user.ps1", "$root\Start-MicroHack.ps1", "$root\host\packages\packages.lock.json", "$reportRoot\package-lock.json"
         Get-ChildItem -LiteralPath "$root\host\extensions" -File
+        Get-Item -LiteralPath "$($packages.vscode.appRoot)\package.json", "$($packages.vscode.appRoot)\product.json"
+        foreach ($extension in $packages.vscode.extensions | Where-Object source -EQ 'builtin') {
+            Get-ChildItem -LiteralPath $extension.path -Recurse -File -Force
+        }
         # The user allows App updates; only the other tool executables are frozen.
         foreach ($tool in $packages.tools | Where-Object name -NE 'copilot-app') { Get-Item -LiteralPath (Get-LabToolPath $tool) }
     ) | ForEach-Object { @{ path = $_.FullName; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } }
     @{
         marketplace = $snapshot; bundles = $bundles; files = @($files)
-        extensions = @($packages.extensions | ForEach-Object {
-            @{ id = $_.id; version = $_.version; path = "$root\host\extensions\$($_.id).vsix" }
-        })
+        vscode = $packages.vscode
+        extensions = @($packages.vscode.extensions)
     } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath "$root\host\host-manifest.json" -Encoding UTF8
     foreach ($path in @($snapshot, "$root\host", "$root\tools")) { Set-LabSharedContentAcl $path }
-    foreach ($mode in 'CLI', 'VSCode', 'App') {
-        $shell = New-Object -ComObject WScript.Shell
-        $name = if ($mode -eq 'App') { 'GitHub Copilot.lnk' } else { "Start MicroHack $mode.lnk" }
-        $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $name))
-        $shortcut.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $shortcut.Arguments = "-NoProfile -NoExit -ExecutionPolicy Bypass -File C:\MicroHack\Start-MicroHack.ps1 -HostMode $mode"
-        $shortcut.WorkingDirectory = "$root\student"
-        if ($mode -eq 'App') { $shortcut.IconLocation = 'C:\Program Files\GitHub Copilot\github.exe,0' }
-        $shortcut.Save()
-    }
+    New-LabDesktopShortcuts $root
     Set-LabServerManagerLogonPreference
     New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\MicroHackAgenticPBI' -Force | Out-Null
     Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\MicroHackAgenticPBI' -Name 'StubPath' `
