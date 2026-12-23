@@ -151,6 +151,34 @@ function Get-LabGuestConfiguration {
     }
 }
 
+function ConvertTo-LabGuestConfigurationParameter {
+    param([Parameter(Mandatory)][object]$Configuration)
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    try { $bytes = $utf8.GetBytes((ConvertTo-LabCanonicalJson $Configuration)) }
+    catch [Text.EncoderFallbackException] { throw 'Guest configuration is not valid UTF-8.' }
+    if ($bytes.Length -gt 256KB) { throw 'Guest configuration expanded size limit exceeded.' }
+    $output = [IO.MemoryStream]::new()
+    try {
+        $gzip = [IO.Compression.GZipStream]::new($output, [IO.Compression.CompressionLevel]::Optimal, $true)
+        try { $gzip.Write($bytes, 0, $bytes.Length) } finally { $gzip.Dispose() }
+        $compressed = $output.ToArray()
+    } finally { $output.Dispose() }
+    $inputStream = [IO.MemoryStream]::new($compressed, $false)
+    $roundTrip = [IO.MemoryStream]::new()
+    try {
+        $gzip = [IO.Compression.GZipStream]::new($inputStream, [IO.Compression.CompressionMode]::Decompress, $true)
+        try { $gzip.CopyTo($roundTrip) } finally { $gzip.Dispose() }
+        if ([Convert]::ToBase64String($roundTrip.ToArray()) -cne [Convert]::ToBase64String($bytes)) {
+            throw 'Guest configuration compression round-trip failed.'
+        }
+    } finally { $roundTrip.Dispose(); $inputStream.Dispose() }
+    $checksum = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($compressed)).ToLowerInvariant()
+    $parameter = 'gzip-v1:' + $checksum + ':' + [Convert]::ToBase64String($compressed)
+    # Windows limits the entire process command line to 32,767 UTF-16 characters.
+    if ($parameter.Length -gt 16384) { throw 'Protected guest configuration exceeds the 16384-character transport budget; no deployment was started.' }
+    return $parameter
+}
+
 function ConvertTo-LabDiagnosticText {
     param([AllowEmptyString()][string]$Text, [object[]]$SensitiveValues = @())
     foreach ($value in $SensitiveValues) {

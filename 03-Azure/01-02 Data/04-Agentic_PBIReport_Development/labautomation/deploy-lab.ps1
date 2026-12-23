@@ -47,6 +47,7 @@ $subnetName = 'participant-' + (Get-MhhStableHash -Value @($AllowedEntraUserIds[
 $subnetId = "$($network[0].ResourceId)/subnets/$subnetName"
 $null = Invoke-LabArmRequest -Path "$($subnetId)?api-version=2024-05-01"
 $bootstrapConfig = Get-LabGuestConfiguration $settings
+$encodedBootstrap = ConvertTo-LabGuestConfigurationParameter $bootstrapConfig
 $fingerprint = Get-LabFingerprint @{
     settings = $settings; guest = $bootstrapConfig; image = $image; subnet = $subnetId
 }
@@ -65,7 +66,6 @@ Invoke-LabConvergentDeployment -ResourceGroupName $ResourceGroupName -Deployment
     -Tags $tags -RequiredResources $required -ImplicitVmId $vmId -Deploy {
     $securePassword = New-MhhStablePassword -Purpose 'apbi-vm-admin' -Length 24 -AsSecureString
     if ($securePassword -isnot [securestring]) { throw 'Platform password helper did not return a SecureString.' }
-    $encodedBootstrap = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-LabCanonicalJson $bootstrapConfig)))
     $secureBootstrap = ConvertTo-SecureString $encodedBootstrap -AsPlainText -Force
     $deploymentName = "apbi-$suffix"
     $sensitiveValues = @($securePassword, $encodedBootstrap)

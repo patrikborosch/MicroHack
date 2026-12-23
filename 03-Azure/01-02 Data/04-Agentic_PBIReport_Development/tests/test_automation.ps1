@@ -65,6 +65,132 @@ try {
     $guest = Get-LabGuestConfiguration $settings
     Assert-True ($guest.source.files.Count -eq 25) 'Both scenarios and required support files supplied without a private config'
     Assert-True ($guest.scripts.resolver -match 'function Resolve-LabPackages' -and $guest.scripts.initializer -match 'function Invoke-LabUserInitialization') 'Local resolver and profile setup embedded without a moving script URL'
+    $guestJson = ConvertTo-LabCanonicalJson $guest
+    $legacyParameter = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($guestJson))
+    $guestParameter = ConvertTo-LabGuestConfigurationParameter $guest
+    $decodedGuest = ConvertFrom-LabGuestConfigurationParameter $guestParameter
+    Assert-True ($legacyParameter.Length -gt 32767 -and $guestParameter.Length -le 16384) 'Actual deployment configuration exceeds the old Windows argument ceiling but fits the protected compressed transport budget'
+    Assert-True ($decodedGuest.CanonicalBase64 -ceq $legacyParameter -and
+        $decodedGuest.Configuration.scripts.initializer -ceq $guest.scripts.initializer -and
+        $decodedGuest.Configuration.scripts.resolver -ceq $guest.scripts.resolver) 'Production encoder/guest decoder round-trip exact canonical bytes and embedded scripts'
+    Assert-True ((ConvertFrom-LabGuestConfigurationParameter $legacyParameter).CanonicalBase64 -ceq $decodedGuest.CanonicalBase64) 'Compressed and legacy transport retain identical canonical fingerprint input'
+    $unicodeText = 'fixture-' + [char]0x00E4 + [char]0x65E5 + [char]::ConvertFromUtf32(0x1F680)
+    $unicodeParameter = ConvertTo-LabGuestConfigurationParameter @{text=$unicodeText}
+    Assert-True ((ConvertFrom-LabGuestConfigurationParameter $unicodeParameter).Configuration.text -ceq $unicodeText) 'Unicode including non-BMP text survives strict UTF-8 transport'
+    $parts = $guestParameter.Split(':')
+    Assert-Throws { ConvertFrom-LabGuestConfigurationParameter ('gzip-v2:' + $parts[1] + ':' + $parts[2]) } 'Unsupported.*version'
+    Assert-Throws { ConvertFrom-LabGuestConfigurationParameter 'gzip-v1:not-a-checksum:AA==' } 'Invalid.*envelope'
+    Assert-Throws { ConvertFrom-LabGuestConfigurationParameter ('gzip-v1:' + ('0'*64) + ':A') } 'Invalid.*encoding'
+    Assert-Throws { ConvertFrom-LabGuestConfigurationParameter ('gzip-v1:' + ('0'*64) + ':' + $parts[2]) } 'checksum mismatch'
+    $compressedBytes = [Convert]::FromBase64String($parts[2])
+    $truncatedParameter = $parts[0] + ':' + $parts[1] + ':' +
+        [Convert]::ToBase64String($compressedBytes[0..($compressedBytes.Length - 9)])
+    Assert-Throws { ConvertFrom-LabGuestConfigurationParameter $truncatedParameter } 'checksum mismatch'
+    $badGzip = [byte[]]@(1,2,3,4)
+    $badChecksum = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($badGzip)).ToLowerInvariant()
+    Assert-Throws { ConvertFrom-LabGuestConfigurationParameter ('gzip-v1:' + $badChecksum + ':' + [Convert]::ToBase64String($badGzip)) } 'Invalid compressed.*data'
+    foreach ($invalid in @('!', '/w==', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"private-fixture":')),
+        [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('null')))) {
+        Assert-Throws { ConvertFrom-LabGuestConfigurationParameter $invalid } 'Invalid legacy|not valid UTF-8|JSON is invalid|must be a JSON object'
+    }
+    Assert-Throws { ConvertTo-LabGuestConfigurationParameter @{text=('x'*256KB)} } 'expanded size limit'
+    $entropy = [byte[]]::new(20000)
+    [Random]::new(42).NextBytes($entropy)
+    Assert-Throws { ConvertTo-LabGuestConfigurationParameter @{text=[Convert]::ToBase64String($entropy)} } 'transport budget'
+    $expandedJson = '{"text":"' + ('x'*256KB) + '"}'
+    $stream = [IO.MemoryStream]::new()
+    try {
+        $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionLevel]::Optimal, $true)
+        try { $bytes=[Text.Encoding]::UTF8.GetBytes($expandedJson); $gzip.Write($bytes,0,$bytes.Length) } finally { $gzip.Dispose() }
+        $bytes = $stream.ToArray()
+    } finally { $stream.Dispose() }
+    $sum = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    $oversizedParameter = 'gzip-v1:'+$sum+':'+[Convert]::ToBase64String($bytes)
+    Assert-Throws { ConvertFrom-LabGuestConfigurationParameter $oversizedParameter } 'expanded size limit'
+    Assert-Throws { ConvertFrom-LabGuestConfigurationParameter ('gzip-v1:'+('0'*64)+':'+('A'*16384)) } 'transport budget'
+    if ($scratch -and $IsWindows) {
+        $template = Get-Content -LiteralPath "$lab\main.bicep" -Raw
+        Assert-True ($template -match "source:\s*\{\s*script:\s*loadTextContent\('bootstrap.ps1'\)" -and
+            $template -match "parameters:\s*\[\{\s*name:\s*'RunId'" -and
+            $template -match "protectedParameters:\s*\[\{\s*name:\s*'ConfigurationBase64',\s*value:\s*bootstrapConfigurationBase64") 'Actual template passes local bootstrap and exact named protected/public arguments'
+        $deploymentSource = Get-Content -LiteralPath "$lab\deploy-lab.ps1" -Raw
+        $encodingOffset = $deploymentSource.IndexOf('$encodedBootstrap = ConvertTo-LabGuestConfigurationParameter $bootstrapConfig', [StringComparison]::Ordinal)
+        Assert-True ($encodingOffset -gt 0 -and
+            $encodingOffset -lt $deploymentSource.IndexOf('Assert-LabResourceGroup', [StringComparison]::Ordinal) -and
+            $deploymentSource.Contains('ConvertTo-SecureString $encodedBootstrap -AsPlainText -Force') -and
+            $deploymentSource.Contains('bootstrapConfigurationBase64 = $secureBootstrap.PSObject.BaseObject')) 'Deployment encodes and bounds configuration before resource-group claims and retains native secure template input'
+        $tokens=$null; $errors=$null
+        $bootstrapAst = [Management.Automation.Language.Parser]::ParseFile("$lab\bootstrap.ps1",[ref]$tokens,[ref]$errors)
+        $decoder = $bootstrapAst.Find({
+            param($node)
+            $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq 'ConvertFrom-LabGuestConfigurationParameter'
+        }, $true)
+        $probe = Join-Path $scratch 'guest transport probe.ps1'
+        $probeBody = @'
+try {
+    if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+        throw 'Guest transport probe requires Windows PowerShell 5.1.'
+    }
+    $decoded = ConvertFrom-LabGuestConfigurationParameter $ConfigurationBase64
+    $bytes = [Convert]::FromBase64String($decoded.CanonicalBase64)
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = ([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()
+        $textDigest = ''
+        if ($decoded.Configuration.PSObject.Properties['text']) {
+            $textDigest = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($decoded.Configuration.text)))).Replace('-','').ToLowerInvariant()
+        }
+    } finally { $hasher.Dispose() }
+    [Console]::Out.WriteLine("OK|$($bytes.Length)|$digest|$textDigest")
+    exit 0
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 91
+}
+'@
+        # Only the production param block and pure decoder run; never provision this host.
+        [IO.File]::WriteAllText($probe, $bootstrapAst.ParamBlock.Extent.Text + "`r`n" + $decoder.Extent.Text + "`r`n" + $probeBody, [Text.UTF8Encoding]::new($false))
+        function Invoke-TestGuestTransport([string]$Parameter, [string]$RunIdentifier = '2026-12-23T09:31:07Z') {
+            $native = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+            $arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $probe +
+                '" -ConfigurationBase64 "' + $Parameter + '" -RunId "' + $RunIdentifier + '"'
+            $info = [Diagnostics.ProcessStartInfo]::new()
+            $info.FileName=$native; $info.Arguments=$arguments
+            $info.UseShellExecute=$false; $info.CreateNoWindow=$true
+            $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
+            $process = [Diagnostics.Process]::Start($info)
+            try {
+                $stdout=$process.StandardOutput.ReadToEnd()
+                $stderr=$process.StandardError.ReadToEnd()
+                $process.WaitForExit()
+                return @{code=$process.ExitCode;output=$stdout.Trim();error=$stderr.Trim();commandCharacters=($native.Length+$arguments.Length+4)}
+            } finally { $process.Dispose() }
+        }
+        $launchFailure = $null
+        try { $null = Invoke-TestGuestTransport $legacyParameter } catch { $launchFailure=$_.Exception.GetBaseException() }
+        Assert-True ($launchFailure -is [ComponentModel.Win32Exception] -and $launchFailure.NativeErrorCode -eq 206) 'Actual old full-configuration invocation fails before PowerShell with Windows launch error206'
+        $expectedDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($guestJson))).ToLowerInvariant()
+        $result = Invoke-TestGuestTransport $guestParameter ('R'*8192)
+        Assert-True ($result.code -eq 0 -and $result.output -ceq "OK|$([Text.Encoding]::UTF8.GetByteCount($guestJson))|$expectedDigest|" -and
+            $result.commandCharacters -lt 24576 -and -not $result.error) 'Real WinPS5.1 binds template arguments and production decoder recovers exact current configuration with8192 reserved argument characters'
+        [Console]::WriteLine("Transport proof: old argument=$($legacyParameter.Length); compressed argument=$($guestParameter.Length); full native command with8192 reserved=$($result.commandCharacters); old launch error206; exact JSON recovered on WinPS5.1.")
+        $result = Invoke-TestGuestTransport $unicodeParameter
+        $unicodeDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($unicodeText))).ToLowerInvariant()
+        Assert-True ($result.code -eq 0 -and $result.output.EndsWith("|$unicodeDigest")) 'Real WinPS5.1 parses Unicode property without changing its UTF-8 value'
+        $legacyUnicode = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-LabCanonicalJson @{text=$unicodeText})))
+        $result = Invoke-TestGuestTransport $legacyUnicode
+        Assert-True ($result.code -eq 0 -and $result.output.EndsWith("|$unicodeDigest")) 'Real WinPS5.1 decoder retains valid legacy argument compatibility'
+        foreach ($invalid in @($truncatedParameter, $oversizedParameter, 'gzip-v1:not-a-checksum:AA==', '/w==',
+            [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"private-fixture":')))) {
+            $result = Invoke-TestGuestTransport $invalid
+            Assert-True ($result.code -eq 91 -and -not $result.output -and
+                $result.error -notmatch 'private-fixture' -and -not $result.error.Contains($invalid)) 'Real guest rejects malformed/truncated/oversized/UTF8/JSON input without printing configuration bytes'
+        }
+    }
+    if ($scratch -and -not $IsWindows) {
+        [Console]::WriteLine('SKIP: native Windows PowerShell 5.1 transport boundary requires Windows; pure codec assertions still run.')
+    }
     $npmLock = Get-Content -LiteralPath "$lab\npm-runtime\package-lock.json" -Raw | ConvertFrom-Json -AsHashtable
     Assert-True ($npmLock.packages['node_modules/@microsoft/powerbi-report-authoring-cli'].version -eq '0.1.1') 'Report CLI lock supplied'
     foreach ($package in $npmLock.packages.Values) {

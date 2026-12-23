@@ -118,10 +118,39 @@ requires explicit migration/rebuild review, not automatic subnet renumbering.
 ## Bootstrap and two independently configured agent hosts
 
 `main.bicep` embeds the local `bootstrap.ps1` into managed Run Command. There is
-no separately hosted bootstrap URL, source ZIP, seven-kilobyte shell argument or
+no separately hosted bootstrap URL, source ZIP or
 requirement for custom portable bundles. Run Command waits for completion and
 treats script failure as ARM deployment failure. Its configuration uses protected
 parameters; it carries no participant/cloud authentication secrets.
+The host sends canonical UTF-8 JSON as a versioned
+`gzip-v1:<compressed SHA256>:<Base64 gzip>` argument, verifies its compression
+round trip, and rejects arguments over 16,384 characters before claiming the RG
+or starting ARM deployment. Windows limits the **whole process command line**
+to 32,767 characters; configuration must leave room for the executable, script
+path and other arguments. Guest decoding checks the envelope/checksum, strict
+UTF-8 and JSON object shape, with a 256 KiB expanded limit. Canonical legacy
+Base64 remains readable; malformed compressed input never falls back to it.
+Bootstrap markers still fingerprint the uncompressed canonical Base64, not the
+transport representation. Configuration bytes are not logged.
+
+The reported `6ef64770` pilot emitted `bootstrapCharacters=42764`, exceeding
+the whole-command Windows ceiling even before other arguments. Offline testing
+reproduces native launch error 206 for that exact configuration; compressed
+transport uses 12,569 characters and successfully decodes the exact bytes in a
+real Windows PowerShell 5.1 process. The test invocation totals 21,038 characters
+including an additional 8,192-character argument reserve. Actual Bicep compilation
+also verifies the exact embedded bootstrap and unchanged secure/protected named
+argument mapping. This is strong evidence for the reported near-immediate
+wrapper failure, **not guest-confirmed error 206 or a successful Azure pilot**.
+The screenshots' null output/error fields do not establish the guest exception.
+
+Changing bootstrap source also changes the participant configuration fingerprint.
+The existing ownership guard therefore rejects an old failed VM's configuration:
+do not rerun blindly, retag resources or edit completion/inventory hashes.
+Preserve the failed VM and any work. A separately approved recovery/rebuild
+decision is required; this source fix does not implement in-place maintenance.
+Before another fresh disposable VM test, publish and reimport a deployment bundle
+containing the corrected local scripts under the organizer's normal procedure.
 Both Bicep secure-string inputs (VM password and bootstrap configuration) are
 passed as native CLR `SecureString` values in `TemplateParameterObject`.
 Their `PSObject` wrappers must be removed: PowerShell's `-is [securestring]`

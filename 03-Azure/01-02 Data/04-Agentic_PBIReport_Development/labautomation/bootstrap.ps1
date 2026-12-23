@@ -196,13 +196,57 @@ function Install-LabCopilotApp {
     }
 }
 
+function ConvertFrom-LabGuestConfigurationParameter {
+    param([Parameter(Mandatory)][string]$Payload)
+    if ($Payload.Length -gt 349528) { throw 'Guest configuration expanded size limit exceeded.' }
+    if ($Payload.StartsWith('gzip-v1:', [StringComparison]::Ordinal)) {
+        if ($Payload.Length -gt 16384) { throw 'Protected guest configuration exceeds the 16384-character transport budget.' }
+        if ($Payload -cnotmatch '^gzip-v1:([a-f0-9]{64}):([A-Za-z0-9+/]+={0,2})$') { throw 'Invalid compressed guest configuration envelope.' }
+        $expectedChecksum = $Matches[1]
+        try { $compressed = [Convert]::FromBase64String($Matches[2]) }
+        catch [FormatException] { throw 'Invalid compressed guest configuration encoding.' }
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try { $checksum = ([BitConverter]::ToString($hasher.ComputeHash($compressed))).Replace('-', '').ToLowerInvariant() }
+        finally { $hasher.Dispose() }
+        if ($checksum -cne $expectedChecksum) { throw 'Compressed guest configuration checksum mismatch.' }
+        $inputStream = [IO.MemoryStream]::new($compressed, $false)
+        $output = [IO.MemoryStream]::new()
+        try {
+            $gzip = [IO.Compression.GZipStream]::new($inputStream, [IO.Compression.CompressionMode]::Decompress, $true)
+            try {
+                $buffer = [byte[]]::new(4096)
+                while (($count = $gzip.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                    if ($output.Length + $count -gt 256KB) { throw 'Guest configuration expanded size limit exceeded.' }
+                    $output.Write($buffer, 0, $count)
+                }
+                $bytes = $output.ToArray()
+            } finally { $gzip.Dispose() }
+        } catch [IO.InvalidDataException], [IO.IOException] {
+            throw 'Invalid compressed guest configuration data.'
+        } finally { $output.Dispose(); $inputStream.Dispose() }
+    } else {
+        if ($Payload.Contains(':')) { throw 'Unsupported guest configuration transport version.' }
+        try { $bytes = [Convert]::FromBase64String($Payload) }
+        catch [FormatException] { throw 'Invalid legacy guest configuration encoding.' }
+        if ([Convert]::ToBase64String($bytes) -cne $Payload) { throw 'Invalid legacy guest configuration encoding.' }
+    }
+    if ($bytes.Length -gt 256KB) { throw 'Guest configuration expanded size limit exceeded.' }
+    try { $json = [Text.UTF8Encoding]::new($false, $true).GetString($bytes) }
+    catch [Text.DecoderFallbackException] { throw 'Guest configuration is not valid UTF-8.' }
+    try { $configuration = $json | ConvertFrom-Json -ErrorAction Stop }
+    catch [ArgumentException] { throw 'Guest configuration JSON is invalid.' }
+    if ($null -eq $configuration -or $configuration -isnot [pscustomobject]) { throw 'Guest configuration must be a JSON object.' }
+    [pscustomobject]@{ Configuration=$configuration; CanonicalBase64=[Convert]::ToBase64String($bytes) }
+}
+
 function Invoke-LabBootstrap {
     param([string]$EncodedConfiguration)
-    $config = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($EncodedConfiguration)) | ConvertFrom-Json
+    $decoded = ConvertFrom-LabGuestConfigurationParameter $EncodedConfiguration
+    $config = $decoded.Configuration
     $root = 'C:\MicroHack'
     $marker = Join-Path $root 'bootstrap-complete.sha256'
     $hasher = [Security.Cryptography.SHA256]::Create()
-    try { $fingerprint = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($EncodedConfiguration)))).Replace('-', '').ToLowerInvariant() }
+    try { $fingerprint = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($decoded.CanonicalBase64)))).Replace('-', '').ToLowerInvariant() }
     finally { $hasher.Dispose() }
     if (Test-Path -LiteralPath $marker) {
         if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $fingerprint) { throw 'Bootstrap configuration changed; preserve participant work and rebuild an approved empty VM.' }
